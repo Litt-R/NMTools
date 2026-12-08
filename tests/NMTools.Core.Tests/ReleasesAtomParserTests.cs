@@ -93,6 +93,62 @@ public sealed class ReleasesAtomParserTests
         Assert.Equal(string.Empty, ReleasesAtomParser.FindNotes(xml, "v0.7.0"));
     }
 
+    private const string MultiEntryWithDates = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/nightly"/>
+        <updated>2026-12-08T10:00:00Z</updated>
+      </entry>
+      <entry>
+        <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/v0.7.5"/>
+        <updated>2026-12-07T10:00:00Z</updated>
+      </entry>
+      <entry>
+        <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/v0.7.4"/>
+        <updated>2026-12-06T10:00:00Z</updated>
+      </entry>
+    </feed>
+    """;
+
+    [Fact]
+    public void FindLatestTag_SkipsNonNumericTags_AndPicksNewestByUpdated()
+    {
+        Assert.Equal("v0.7.5", ReleasesAtomParser.FindLatestTag(MultiEntryWithDates));
+    }
+
+    [Fact]
+    public void FindLatestTag_WithoutUpdated_FallsBackToFirstValidEntry()
+    {
+        // 现有样例没有 <updated>；按文档顺序取第一条有效 tag。
+        Assert.Equal("v0.7.0", ReleasesAtomParser.FindLatestTag(AtomXml));
+    }
+
+    [Fact]
+    public void FindLatestTag_OnlyNonNumericTags_ReturnsNull()
+    {
+        const string nightlyOnly = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/nightly"/>
+            <updated>2026-12-08T10:00:00Z</updated>
+          </entry>
+        </feed>
+        """;
+
+        Assert.Null(ReleasesAtomParser.FindLatestTag(nightlyOnly));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not xml")]
+    [InlineData(null)]
+    public void FindLatestTag_InvalidXml_ReturnsNull(string? xml)
+    {
+        Assert.Null(ReleasesAtomParser.FindLatestTag(xml));
+    }
+
     [Fact]
     public void FindNotes_XmlWithDoctype_IsRejectedWithoutResolvingEntities()
     {

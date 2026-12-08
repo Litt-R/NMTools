@@ -12,6 +12,7 @@ public partial class App : System.Windows.Application
     private TrayIconService? _trayIconService;
     private MainWindow? _mainWindow;
     private DiagnosticLog? _diagnosticLog;
+    private string? _exitReason;
 
     internal IDiagnosticLog? Logger => _diagnosticLog;
 
@@ -45,6 +46,7 @@ public partial class App : System.Windows.Application
             // 我们马上就会退出，没必要先占用互斥体和全局热键。
             if (TryApplyScheduledUpdate())
             {
+                _exitReason = "scheduledUpdate";
                 Shutdown();
                 return;
             }
@@ -52,6 +54,9 @@ public partial class App : System.Windows.Application
             _singleInstanceService = SingleInstanceService.TryCreate();
             if (_singleInstanceService is null)
             {
+                // 这是用户最常误解为“闪退”的路径：新进程只负责唤醒已有实例。
+                // 没有这条 reason，日志会只剩 app.start 紧接着 app.exit，无法判断原因。
+                _exitReason = "anotherInstanceRunning";
                 Shutdown();
                 return;
             }
@@ -96,6 +101,7 @@ public partial class App : System.Windows.Application
         if (IsUiAutomationSettingsMode)
         {
             _mainWindow.ShowSettings();
+            _exitReason = "uiAutomation";
             Shutdown();
             return;
         }
@@ -190,7 +196,7 @@ public partial class App : System.Windows.Application
         _trayIconService?.Dispose();
         _singleInstanceService?.Dispose();
         // 退出前把队列里的记录落盘，否则最后几行关键信息会随进程一起消失。
-        _diagnosticLog?.Info("app.exit", "shutdown requested");
+        _diagnosticLog?.Info("app.exit", $"shutdown requested reason={_exitReason ?? "unspecified"}");
         _diagnosticLog?.Dispose();
         _diagnosticLog = null;
         base.OnExit(e);
@@ -275,6 +281,7 @@ public partial class App : System.Windows.Application
 
     private void OnRequestExit()
     {
+        _exitReason = "trayMenu";
         Shutdown();
     }
 }

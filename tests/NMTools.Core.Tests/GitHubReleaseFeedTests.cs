@@ -184,6 +184,150 @@ public sealed class GitHubReleaseFeedTests
         Assert.Null(response.Documents.ExpandedAssetsHtml);
     }
 
+    private const string BetaAtomXml = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/v0.7.4"/>
+        <updated>2026-12-08T10:00:00Z</updated>
+        <content type="html">&lt;p&gt;beta notes&lt;/p&gt;</content>
+      </entry>
+      <entry>
+        <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/v0.7.3"/>
+        <updated>2026-11-20T10:00:00Z</updated>
+        <content type="html">&lt;p&gt;older notes&lt;/p&gt;</content>
+      </entry>
+    </feed>
+    """;
+
+    [Fact]
+    public async Task BetaChannel_TakesNewestTagFromAtom_AndDoesNotRequestLatest()
+    {
+        var requested = new List<Uri>();
+        using var feed = CreateFeed(
+            request =>
+            {
+                requested.Add(request.RequestUri!);
+                if (request.RequestUri == AtomUri)
+                {
+                    return TextResponse(HttpStatusCode.OK, BetaAtomXml, "application/atom+xml");
+                }
+
+                return request.RequestUri!.AbsolutePath.Contains(
+                        "/releases/expanded_assets/v0.7.4",
+                        StringComparison.Ordinal)
+                    ? TextResponse(
+                        HttpStatusCode.OK,
+                        "<a href=\"/Litt-R/NMTools/releases/download/v0.7.4/x.zip\">x</a>",
+                        "text/html")
+                    : StatusResponse(HttpStatusCode.InternalServerError);
+            },
+            channel: UpdateChannel.Beta);
+
+        var response = await feed.GetLatestReleaseAsync();
+
+        Assert.True(response.IsSuccess);
+        Assert.Equal("v0.7.4", response.Documents!.TagName);
+        Assert.Contains("beta notes", response.Documents.AtomXml);
+        Assert.DoesNotContain(requested, uri => uri == LatestUri);
+    }
+
+    [Fact]
+    public async Task BetaChannel_NewerStableRelease_IsOfferedAsUpdate()
+    {
+        // beta 渠道不是“只收 prerelease”：atom 里的稳定版同样是候选。
+        // 商业软件的 beta 通道也要求测试用户能继续升到正式版。
+        const string atomWithNewerStable = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/v0.7.5"/>
+            <updated>2026-12-09T10:00:00Z</updated>
+          </entry>
+          <entry>
+            <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/v0.7.4"/>
+            <updated>2026-12-08T10:00:00Z</updated>
+          </entry>
+        </feed>
+        """;
+
+        using var feed = CreateFeed(
+            request => request.RequestUri == AtomUri
+                ? TextResponse(HttpStatusCode.OK, atomWithNewerStable, "application/atom+xml")
+                : TextResponse(HttpStatusCode.OK, string.Empty, "text/html"),
+            channel: UpdateChannel.Beta);
+        var checker = new UpdateChecker(feed, new Version(0, 7, 4));
+
+        var result = await checker.CheckAsync();
+
+        Assert.Equal(UpdateCheckStatus.UpdateAvailable, result.Status);
+        Assert.Equal(new Version(0, 7, 5, 0), result.Manifest!.Version);
+    }
+
+    [Fact]
+    public async Task BetaChannel_DoesNotDowngradeToOlderStableRelease()
+    {
+        // 测试版版本号高于当前稳定版时不能自动降级；否则用户每次检查都会被“退回”。
+        using var feed = CreateFeed(
+            request => request.RequestUri == AtomUri
+                ? TextResponse(HttpStatusCode.OK, AtomWithOlderStable, "application/atom+xml")
+                : TextResponse(HttpStatusCode.OK, string.Empty, "text/html"),
+            channel: UpdateChannel.Beta);
+        var checker = new UpdateChecker(feed, new Version(0, 7, 6));
+
+        var result = await checker.CheckAsync();
+
+        Assert.Equal(UpdateCheckStatus.UpToDate, result.Status);
+    }
+
+    private const string AtomWithOlderStable = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/v0.7.5"/>
+        <updated>2026-12-09T10:00:00Z</updated>
+      </entry>
+    </feed>
+    """;
+
+    [Fact]
+    public async Task BetaChannel_MissingAtom_FailsInsteadOfFallingBackToStable()
+    {
+        using var feed = CreateFeed(
+            _ => StatusResponse(HttpStatusCode.InternalServerError),
+            channel: UpdateChannel.Beta);
+
+        var response = await feed.GetLatestReleaseAsync();
+
+        Assert.False(response.IsSuccess);
+        Assert.Equal(UpdateCheckFailureReason.InvalidResponse, response.FailureReason);
+    }
+
+    [Fact]
+    public async Task BetaChannel_AtomWithoutNumericTag_Fails()
+    {
+        const string nightlyOnly = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/nightly"/>
+            <updated>2026-12-08T10:00:00Z</updated>
+          </entry>
+        </feed>
+        """;
+
+        using var feed = CreateFeed(
+            request => request.RequestUri == AtomUri
+                ? TextResponse(HttpStatusCode.OK, nightlyOnly, "application/atom+xml")
+                : StatusResponse(HttpStatusCode.InternalServerError),
+            channel: UpdateChannel.Beta);
+
+        var response = await feed.GetLatestReleaseAsync();
+
+        Assert.False(response.IsSuccess);
+        Assert.Equal(UpdateCheckFailureReason.InvalidResponse, response.FailureReason);
+    }
+
     [Fact]
     public async Task DisposedFeed_ReturnsCanceledInsteadOfThrowing()
     {
@@ -290,14 +434,16 @@ public sealed class GitHubReleaseFeedTests
 
     private static GitHubReleaseFeed CreateFeed(
         Func<HttpRequestMessage, HttpResponseMessage> handler,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null,
+        UpdateChannel channel = UpdateChannel.Stable)
     {
-        return CreateFeed((request, _) => Task.FromResult(handler(request)), timeout);
+        return CreateFeed((request, _) => Task.FromResult(handler(request)), timeout, channel);
     }
 
     private static GitHubReleaseFeed CreateFeed(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null,
+        UpdateChannel channel = UpdateChannel.Stable)
     {
         return new GitHubReleaseFeed(
             LatestUri,
@@ -305,7 +451,8 @@ public sealed class GitHubReleaseFeedTests
             tag => new Uri($"https://github.com/Litt-R/NMTools/releases/expanded_assets/{tag}"),
             log: null,
             handler: new StubHandler(handler),
-            timeout: timeout ?? TimeSpan.FromSeconds(10));
+            timeout: timeout ?? TimeSpan.FromSeconds(10),
+            channel: channel);
     }
 
     private sealed class StubHandler : HttpMessageHandler

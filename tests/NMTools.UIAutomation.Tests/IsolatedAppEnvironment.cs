@@ -79,7 +79,10 @@ internal sealed class IsolatedAppEnvironment : IDisposable
         }
     }
 
-    public void SeedSettings(PasteShortcutBindings bindings)
+    public void SeedSettings(
+        PasteShortcutBindings bindings,
+        HotkeyModifiers? retryModifiers = null,
+        uint? retryVirtualKey = null)
     {
         var defaults = new InputBridgeOptions();
         var settings = new
@@ -87,6 +90,8 @@ internal sealed class IsolatedAppEnvironment : IDisposable
             Version = 6,
             HotkeyModifiers = defaults.HotkeyModifiers,
             HotkeyVirtualKey = defaults.HotkeyVirtualKey,
+            RetryHotkeyModifiers = retryModifiers,
+            RetryHotkeyVirtualKey = retryVirtualKey,
             MaxInputLength = defaults.MaxInputLength,
             PasteBindings = bindings,
         };
@@ -176,14 +181,102 @@ internal sealed class IsolatedAppEnvironment : IDisposable
     internal static Window WaitForWindow(Application application, UIA3Automation automation, string name, TimeSpan timeout)
     {
         var window = WaitForElement(
-            () => application.GetAllTopLevelWindows(automation)
-                .FirstOrDefault(candidate => candidate.Title == name)
-                ?? automation.GetDesktop()
-                    .FindAllChildren(cf => cf.ByControlType(ControlType.Window))
-                    .Select(element => element.AsWindow())
-                    .FirstOrDefault(candidate => candidate.Title == name),
+            () =>
+            {
+                try
+                {
+                    return application.GetAllTopLevelWindows(automation)
+                        .FirstOrDefault(candidate => candidate.Title == name)
+                        ?? automation.GetDesktop()
+                            .FindAllChildren(cf => cf.ByControlType(ControlType.Window))
+                            .Select(element => element.AsWindow())
+                            .FirstOrDefault(candidate => candidate.Title == name);
+                }
+                catch (System.Runtime.InteropServices.COMException)
+                {
+                    // 窗口在枚举期间关闭时 UI Automation 会抛这个异常，下一轮重试即可。
+                    return null;
+                }
+            },
             timeout);
         return window ?? throw new TimeoutException($"Window '{name}' did not appear.");
+    }
+
+    /// <summary>
+    /// 把测试窗口强制带到前台。用户桌面上通常有其他应用占着前台，单靠
+    /// SetForegroundWindow 会被 Windows 的前台锁拒绝；先 AttachThreadInput 到
+    /// 当前前台线程再设置，才能稳定拿到键盘输入。
+    /// </summary>
+    internal static bool ForceForeground(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (foreground == handle)
+        {
+            return true;
+        }
+
+        var foregroundThread = NativeMethods.GetWindowThreadProcessId(foreground, out _);
+        var currentThread = NativeMethods.GetCurrentThreadId();
+        var attached = false;
+        try
+        {
+            if (foregroundThread != 0 && foregroundThread != currentThread)
+            {
+                attached = NativeMethods.AttachThreadInput(currentThread, foregroundThread, true);
+            }
+
+            NativeMethods.ShowWindow(handle, NativeMethods.SwRestore);
+            NativeMethods.SetForegroundWindow(handle);
+            NativeMethods.SetActiveWindow(handle);
+            NativeMethods.BringWindowToTop(handle);
+        }
+        finally
+        {
+            if (attached)
+            {
+                NativeMethods.AttachThreadInput(currentThread, foregroundThread, false);
+            }
+        }
+
+        return NativeMethods.GetForegroundWindow() == handle;
+    }
+
+    private static class NativeMethods
+    {
+        public const int SwRestore = 9;
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        [DllImport("kernel32.dll")]
+        public static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SetActiveWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool BringWindowToTop(IntPtr hWnd);
     }
 
     internal static T? WaitForElement<T>(Func<T?> find, TimeSpan timeout)
@@ -262,10 +355,9 @@ internal sealed class MainWindowSession : IDisposable
 
     public void EnsureWindowIsForeground()
     {
-        Window.SetForeground();
         var handle = Window.Properties.NativeWindowHandle.ValueOrDefault;
         IsolatedAppEnvironment.WaitFor(
-            () => NativeMethods.GetForegroundWindow() == handle,
+            () => IsolatedAppEnvironment.ForceForeground(handle),
             Timeout,
             "The main window is not in the foreground; refusing to send mouse input to another window.");
     }
@@ -419,10 +511,9 @@ internal sealed class SettingsSession : IDisposable
 
     public void EnsureSettingsWindowIsForeground()
     {
-        Window.SetForeground();
         var handle = Window.Properties.NativeWindowHandle.ValueOrDefault;
         IsolatedAppEnvironment.WaitFor(
-            () => NativeMethods.GetForegroundWindow() == handle,
+            () => IsolatedAppEnvironment.ForceForeground(handle),
             TimeSpan.FromSeconds(5),
             "The settings window is not in the foreground; refusing to send keyboard input to another window.");
     }

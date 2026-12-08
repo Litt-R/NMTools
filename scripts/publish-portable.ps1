@@ -1,4 +1,8 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param(
+    [switch]$Beta
+)
+
+$ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $dotnet = 'D:\Software\Dotnet\dotnet.exe'
@@ -119,6 +123,14 @@ if (Test-Path $dataBackupDirectory) {
     Write-Host "已还原用户设置：$dataDirectory" -ForegroundColor Yellow
 }
 
+# 测试版渠道标记：更新检查会额外接受 GitHub 上标记为 prerelease 的版本。
+# 文件放在 program\ 内，随更新包一起替换；正式包不带这个文件，因此从测试版
+# 升级到正式版后会自动回到稳定渠道。见 ADR 0007。
+if ($Beta) {
+    Set-Content -LiteralPath (Join-Path $programDirectory 'update-channel.txt') -Value 'beta' -Encoding ascii
+    Write-Host '已写入测试版渠道标记：program\update-channel.txt' -ForegroundColor Yellow
+}
+
 $hiddenLauncher = @'
 Set shell = CreateObject("WScript.Shell")
 Set fileSystem = CreateObject("Scripting.FileSystemObject")
@@ -137,8 +149,11 @@ shell.Run """" & fileSystem.BuildPath(programDirectory, "NMTools.App.exe") & """
 '@
 Set-Content -LiteralPath (Join-Path $publishRoot 'Start-NMTools.vbs') -Value $hiddenLauncher -Encoding ascii
 
-$readme = @'
+$channelLine = if ($Beta) { 'This is a BETA build. It checks the prerelease channel and can update to newer beta builds automatically.' } else { 'This is a stable build.' }
+$readme = @"
 NMTools portable build
+
+$channelLine
 
 Usage:
 1. Double-click Start-NMTools.vbs for a windowless launch.
@@ -152,7 +167,7 @@ Logs never contain your typed text, drafts, clipboard contents or remote credent
 Use Start-NMTools.vbs so all generated files stay inside this folder. Keep the folder writable.
 Close NMTools before deleting this entire folder.
 This build does not require a separate .NET Runtime installation.
-'@
+"@
 Set-Content -LiteralPath (Join-Path $publishRoot 'README.txt') -Value $readme -Encoding ascii
 
 # ---------------------------------------------------------------------------

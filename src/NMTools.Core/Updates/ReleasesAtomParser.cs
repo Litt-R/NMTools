@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -54,6 +55,110 @@ public static class ReleasesAtomParser
             ?? string.Empty;
 
         return HtmlText.ToPlainText(content);
+    }
+
+    /// <summary>
+    /// 从整份 Atom 源中找出最新一条可解析为数字版本的 tag，供测试版渠道使用。
+    ///
+    /// 为什么测试版可以这样做而稳定版不行：Atom 包含预发布，稳定版必须依赖
+    /// <c>releases/latest</c> 的 302 语义（ADR 0006）；测试版渠道本来就接受预发布，
+    /// 只需要按 <c>&lt;updated&gt;</c> 找最新一条。非数字 tag（nightly、-beta 后缀）
+    /// 一律跳过，因此测试版的 GitHub tag 必须使用纯数字版本号，预发布标记放在
+    /// release 属性上而不是 tag 后缀里。
+    /// </summary>
+    public static string? FindLatestTag(string? atomXml)
+    {
+        if (string.IsNullOrWhiteSpace(atomXml))
+        {
+            return null;
+        }
+
+        try
+        {
+            var settings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
+                IgnoreWhitespace = false,
+            };
+
+            using var reader = XmlReader.Create(new System.IO.StringReader(atomXml), settings);
+            var document = XDocument.Load(reader, LoadOptions.None);
+            var feed = document.Root;
+            if (feed is null || feed.Name != AtomNamespace + "feed")
+            {
+                return null;
+            }
+
+            string? latestTag = null;
+            var latestTimestamp = DateTimeOffset.MinValue;
+            var foundAny = false;
+            foreach (var entry in feed.Elements(AtomNamespace + "entry"))
+            {
+                var tag = GetEntryTag(entry);
+                if (tag is null || !ReleaseVersion.TryParseStableTag(tag, out _))
+                {
+                    continue;
+                }
+
+                var timestamp = ReadTimestamp(entry);
+                // 没有 updated 的 entry 按文档顺序排在已有时间戳之后；第一条有效项仍然有用。
+                if (!foundAny || timestamp > latestTimestamp)
+                {
+                    foundAny = true;
+                    latestTimestamp = timestamp;
+                    latestTag = tag;
+                }
+            }
+
+            return latestTag;
+        }
+        catch (XmlException)
+        {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static DateTimeOffset ReadTimestamp(XElement entry)
+    {
+        var text = (string?)entry.Element(AtomNamespace + "updated")
+            ?? (string?)entry.Element(AtomNamespace + "published");
+        if (DateTimeOffset.TryParse(
+                text,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var timestamp))
+        {
+            return timestamp;
+        }
+
+        return DateTimeOffset.MinValue;
+    }
+
+    private static string? GetEntryTag(XElement entry)
+    {
+        foreach (var link in entry.Elements(AtomNamespace + "link"))
+        {
+            if (!string.Equals(
+                    (string?)link.Attribute("rel"),
+                    "alternate",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var tag = UpdateSource.TryExtractTagFromReleaseUrl((string?)link.Attribute("href"));
+            if (tag is not null)
+            {
+                return tag;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

@@ -441,6 +441,517 @@ public sealed class SettingsWindowUiTests
         Assert.False(File.Exists(env.SettingsPath));
     }
 
+    [RequiresNmToolsAppFact]
+    public void GlobalHotkey_CanRecordDefaultShortcut_Alone()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using var session = env.LaunchSettings();
+
+        session.EnsureSettingsWindowIsForeground();
+        session.Find("GlobalHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "点击按钮没有进入录入状态。");
+
+        PressWithModifiers(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.SPACE);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + Space",
+            Timeout,
+            $"单独录入 Ctrl + Alt + Space 失败，按钮显示 '{session.Find("GlobalHotkeyButton").Name}'。");
+    }
+
+    [RequiresNmToolsAppFact]
+    public void GlobalHotkey_ChangeBackToDefault_AfterSettingAnotherShortcut()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using var session = env.LaunchSettings();
+
+        session.EnsureSettingsWindowIsForeground();
+
+        session.Find("GlobalHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "第一次点击没有进入录入状态。");
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_K);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + K",
+            Timeout,
+            $"第一次录入没有生效，按钮显示 '{session.Find("GlobalHotkeyButton").Name}'。");
+
+        session.Find("GlobalHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "第二次点击没有进入录入状态。");
+        PressWithModifiers(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.SPACE);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + Space",
+            Timeout,
+            $"改回默认快捷键失败，按钮显示 '{session.Find("GlobalHotkeyButton").Name}'。");
+    }
+
+    [RequiresNmToolsAppFact]
+    public void GlobalHotkey_CanBeRecordedTwiceInARow()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using var session = env.LaunchSettings();
+
+        session.EnsureSettingsWindowIsForeground();
+        session.Find("GlobalHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "第一次点击没有进入录入状态。");
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_B);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + B",
+            Timeout,
+            "第一次录入没有生效。");
+
+        session.Find("GlobalHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "第二次点击没有进入录入状态。");
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_K);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + K",
+            Timeout,
+            $"第二次录入没有生效，按钮显示 '{session.Find("GlobalHotkeyButton").Name}'。");
+    }
+
+    [RequiresNmToolsAppFact]
+    public void GlobalHotkey_ThenRetryHotkey_BothCanBeRecorded()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using var session = env.LaunchSettings();
+
+        session.EnsureSettingsWindowIsForeground();
+        session.Find("GlobalHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "点击全局快捷键按钮没有进入录入状态。");
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_K);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + K",
+            Timeout,
+            "全局快捷键录入没有生效。");
+
+        session.Find("RetryHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("RetryHotkeyButton").Name == "请按键…",
+            Timeout,
+            "录入全局快捷键后点击重试按钮没有进入录入状态。");
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_W);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("RetryHotkeyButton").Name == "Ctrl + Alt + W",
+            Timeout,
+            $"重试快捷键录入没有生效，按钮显示 '{session.Find("RetryHotkeyButton").Name}'。");
+    }
+
+    [RequiresNmToolsAppFact]
+    public void GlobalHotkey_ClickBlankThenRecordAgain_Works()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using var session = env.LaunchSettings();
+
+        session.EnsureSettingsWindowIsForeground();
+        session.Find("GlobalHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "第一次点击没有进入录入状态。");
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_B);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + B",
+            Timeout,
+            "第一次录入没有生效。");
+
+        var window = session.Window.BoundingRectangle;
+        Mouse.Click(new System.Drawing.Point((int)window.Left + 40, (int)window.Top + 30));
+        session.Find("GlobalHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "点击空白后重新点击按钮没有进入录入状态。");
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_K);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + K",
+            Timeout,
+            $"第二次录入没有生效，按钮显示 '{session.Find("GlobalHotkeyButton").Name}'。");
+    }
+
+    [RequiresNmToolsAppFact]
+    public void GlobalHotkey_ClickLeftEdgeAfterRecording_StillEntersRecording()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using var session = env.LaunchSettings();
+
+        session.EnsureSettingsWindowIsForeground();
+        var button = session.Find("GlobalHotkeyButton");
+        var originalRect = button.BoundingRectangle;
+        button.Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "第一次点击没有进入录入状态。");
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_B);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + B",
+            Timeout,
+            "第一次录入没有生效。");
+
+        // 录入后按钮变窄，用户再次点击原来按钮左侧的位置就可能落空。
+        var leftEdge = new System.Drawing.Point(
+            (int)originalRect.Left + 6,
+            (int)(originalRect.Top + originalRect.Height / 2));
+        Mouse.Click(leftEdge);
+
+        var enteredRecording = session.Find("GlobalHotkeyButton").Name == "请按键…";
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_K);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + K",
+            Timeout,
+            $"点击原按钮左边缘没有进入录入状态（enteredRecording={enteredRecording}），"
+            + $"按钮现在显示 '{session.Find("GlobalHotkeyButton").Name}'。");
+    }
+
+    [RequiresNmToolsAppFact]
+    public void RetryHotkey_CanBeChangedAndSaved()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using (var session = env.LaunchSettings())
+        {
+            session.EnsureSettingsWindowIsForeground();
+            session.Invoke("RetryHotkeyButton");
+            IsolatedAppEnvironment.WaitFor(
+                () => session.Find("RetryHotkeyButton").Name == "请按键…",
+                Timeout,
+                "点击重试快捷键按钮没有进入录入状态。");
+            Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_W);
+            IsolatedAppEnvironment.WaitFor(
+                () => session.Find("RetryHotkeyButton").Name == "Ctrl + Alt + W",
+                Timeout,
+                $"重试快捷键录入没有生效，按钮显示 '{session.Find("RetryHotkeyButton").Name}'。");
+
+            session.ClickSave();
+        }
+
+        using var saved = env.ReadSettings();
+        Assert.Equal(
+            (int)(HotkeyModifiers.Control | HotkeyModifiers.Alt),
+            saved.RootElement.GetProperty("RetryHotkeyModifiers").GetInt32());
+        Assert.Equal(0x57, saved.RootElement.GetProperty("RetryHotkeyVirtualKey").GetInt32());
+    }
+
+    [RequiresNmToolsAppFact]
+    public void RetryHotkey_CanBeClearedAndSaved()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using (var session = env.LaunchSettings())
+        {
+            session.EnsureSettingsWindowIsForeground();
+            session.Invoke("RetryHotkeyButton");
+            IsolatedAppEnvironment.WaitFor(
+                () => session.Find("RetryHotkeyButton").Name == "请按键…",
+                Timeout,
+                "点击重试快捷键按钮没有进入录入状态。");
+
+            Press(VirtualKeyShort.DELETE);
+            IsolatedAppEnvironment.WaitFor(
+                () => session.Find("RetryHotkeyButton").Name == "未设置",
+                Timeout,
+                "按 Delete 没有清空重试快捷键。");
+
+            session.ClickSave();
+        }
+
+        using var saved = env.ReadSettings();
+        Assert.Equal(0, saved.RootElement.GetProperty("RetryHotkeyModifiers").GetInt32());
+        Assert.Equal(0, saved.RootElement.GetProperty("RetryHotkeyVirtualKey").GetInt32());
+    }
+
+    [RequiresNmToolsAppFact]
+    public void RetryHotkey_ClearSaveReopen_ShowsUnset()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using (var session = env.LaunchSettings())
+        {
+            session.EnsureSettingsWindowIsForeground();
+            session.Invoke("RetryHotkeyButton");
+            IsolatedAppEnvironment.WaitFor(
+                () => session.Find("RetryHotkeyButton").Name == "请按键…",
+                Timeout,
+                "点击重试快捷键按钮没有进入录入状态。");
+            Press(VirtualKeyShort.DELETE);
+            IsolatedAppEnvironment.WaitFor(
+                () => session.Find("RetryHotkeyButton").Name == "未设置",
+                Timeout,
+                "按 Delete 没有清空重试快捷键。");
+            session.ClickSave();
+        }
+
+        using (var reopened = env.LaunchSettings())
+        {
+            Assert.Equal("未设置", reopened.Find("RetryHotkeyButton").Name);
+        }
+    }
+
+    [RequiresNmToolsAppFact]
+    public void GlobalHotkey_RecordedFiveTimesInARow_EachValueSticks()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using (var session = env.LaunchSettings())
+        {
+            session.EnsureSettingsWindowIsForeground();
+
+            var entries = new (VirtualKeyShort Key, string Text)[]
+            {
+                (VirtualKeyShort.KEY_B, "Ctrl + Alt + B"),
+                (VirtualKeyShort.KEY_C, "Ctrl + Alt + C"),
+                (VirtualKeyShort.KEY_D, "Ctrl + Alt + D"),
+                (VirtualKeyShort.KEY_E, "Ctrl + Alt + E"),
+                (VirtualKeyShort.KEY_F, "Ctrl + Alt + F"),
+            };
+
+            foreach (var (key, text) in entries)
+            {
+                session.Find("GlobalHotkeyButton").Click();
+                IsolatedAppEnvironment.WaitFor(
+                    () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+                    Timeout,
+                    $"录入 {text} 前点击没有进入录入状态。");
+                Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, key);
+                IsolatedAppEnvironment.WaitFor(
+                    () => session.Find("GlobalHotkeyButton").Name == text,
+                    Timeout,
+                    $"连续录入 {text} 失败，按钮显示 '{session.Find("GlobalHotkeyButton").Name}'。");
+            }
+
+            session.ClickSave();
+        }
+
+        using var saved = env.ReadSettings();
+        Assert.Equal(0x46, saved.RootElement.GetProperty("HotkeyVirtualKey").GetInt32());
+    }
+
+    [RequiresNmToolsAppFact]
+    public void ShortcutRecording_ClickSameButtonWhileEditing_StaysInEditing()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using var session = env.LaunchSettings();
+
+        session.EnsureSettingsWindowIsForeground();
+        session.Find("GlobalHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "第一次点击没有进入录入状态。");
+
+        session.Find("GlobalHotkeyButton").Click();
+        Assert.Equal("请按键…", session.Find("GlobalHotkeyButton").Name);
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_K);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + K",
+            Timeout,
+            $"重复点击后录入失败，按钮显示 '{session.Find("GlobalHotkeyButton").Name}'。");
+    }
+
+    [RequiresNmToolsAppFact]
+    public void ShortcutRecording_ClickOtherButtonWhileEditing_SwitchesRecording()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using var session = env.LaunchSettings();
+
+        session.EnsureSettingsWindowIsForeground();
+        session.Find("GlobalHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "点击全局快捷键按钮没有进入录入状态。");
+
+        session.Find("RetryHotkeyButton").Click();
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("RetryHotkeyButton").Name == "请按键…",
+            Timeout,
+            "切换到重试快捷键按钮失败。");
+        Assert.Equal("Ctrl + Alt + Space", session.Find("GlobalHotkeyButton").Name);
+
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_W);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("RetryHotkeyButton").Name == "Ctrl + Alt + W",
+            Timeout,
+            $"切换后录入重试快捷键失败，按钮显示 '{session.Find("RetryHotkeyButton").Name}'。");
+    }
+
+    [RequiresNmToolsAppFact]
+    public void SettingsWindow_OpenAndSaveThreeTimes_PersistsLastValue()
+    {
+        using var env = new IsolatedAppEnvironment();
+
+        for (var i = 0; i < 3; i++)
+        {
+            using var session = env.LaunchSettings();
+            session.Find("ClipboardSettleDelayTextBox").AsTextBox().Text = (500 + i * 50).ToString();
+            session.ClickSave();
+        }
+
+        using var saved = env.ReadSettings();
+        Assert.Equal(600, saved.RootElement.GetProperty("ClipboardSettleDelayMilliseconds").GetInt32());
+    }
+
+    [RequiresNmToolsAppFact]
+    public void SettingsWindow_ChangeMultipleFieldsRepeatedly_PersistsAll()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using (var session = env.LaunchSettings())
+        {
+            session.EnsureSettingsWindowIsForeground();
+
+            foreach (var (key, text) in new (VirtualKeyShort Key, string Text)[]
+                     {
+                         (VirtualKeyShort.KEY_B, "Ctrl + Alt + B"),
+                         (VirtualKeyShort.KEY_C, "Ctrl + Alt + C"),
+                         (VirtualKeyShort.KEY_D, "Ctrl + Alt + D"),
+                     })
+            {
+                session.Invoke("GlobalHotkeyButton");
+                IsolatedAppEnvironment.WaitFor(
+                    () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+                    Timeout,
+                    "主快捷键没有进入录入状态。");
+                Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, key);
+                IsolatedAppEnvironment.WaitFor(
+                    () => session.Find("GlobalHotkeyButton").Name == text,
+                    Timeout,
+                    $"主快捷键连续修改失败，按钮显示 '{session.Find("GlobalHotkeyButton").Name}'。");
+            }
+
+            foreach (var (key, text) in new (VirtualKeyShort Key, string Text)[]
+                     {
+                         (VirtualKeyShort.KEY_W, "Ctrl + Alt + W"),
+                         (VirtualKeyShort.KEY_X, "Ctrl + Alt + X"),
+                         (VirtualKeyShort.KEY_Y, "Ctrl + Alt + Y"),
+                     })
+            {
+                session.Invoke("RetryHotkeyButton");
+                IsolatedAppEnvironment.WaitFor(
+                    () => session.Find("RetryHotkeyButton").Name == "请按键…",
+                    Timeout,
+                    "重试快捷键没有进入录入状态。");
+                Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, key);
+                IsolatedAppEnvironment.WaitFor(
+                    () => session.Find("RetryHotkeyButton").Name == text,
+                    Timeout,
+                    $"重试快捷键连续修改失败，按钮显示 '{session.Find("RetryHotkeyButton").Name}'。");
+            }
+
+            foreach (var delay in new[] { "500", "600", "700" })
+            {
+                session.Find("ClipboardSettleDelayTextBox").AsTextBox().Text = delay;
+            }
+
+            session.SelectOption("EnterPasteMethodComboBox", "Emacs (Ctrl + Y)");
+            session.SelectOption("EnterPasteMethodComboBox", "通用终端 (Ctrl + Shift + V)");
+            session.SelectOption("ControlShiftVPasteMethodComboBox", "Claude (Ctrl + V)");
+
+            session.ClickSave();
+        }
+
+        using var saved = env.ReadSettings();
+        Assert.Equal(0x44, saved.RootElement.GetProperty("HotkeyVirtualKey").GetInt32());
+        Assert.Equal(0x59, saved.RootElement.GetProperty("RetryHotkeyVirtualKey").GetInt32());
+        Assert.Equal(700, saved.RootElement.GetProperty("ClipboardSettleDelayMilliseconds").GetInt32());
+        Assert.Equal((int)PasteMethod.ControlShiftV, MethodOf(saved, "Enter"));
+        Assert.Equal((int)PasteMethod.ControlV, MethodOf(saved, "ControlShiftV"));
+    }
+
+    [RequiresNmToolsAppFact]
+    public void GlobalHotkey_CommonPasteShortcut_IsRejected()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using var session = env.LaunchSettings();
+
+        session.EnsureSettingsWindowIsForeground();
+        session.Invoke("GlobalHotkeyButton");
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "请按键…",
+            Timeout,
+            "点击全局快捷键按钮没有进入录入状态。");
+
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_V);
+        var dialog = session.WaitForDialog("NMTools - 快捷键冲突");
+        dialog.FindFirstDescendant(cf => cf.ByControlType(ControlType.Button))!.AsButton().Invoke();
+
+        Assert.Equal("请按键…", session.Find("GlobalHotkeyButton").Name);
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.ALT, VirtualKeyShort.KEY_K);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("GlobalHotkeyButton").Name == "Ctrl + Alt + K",
+            Timeout,
+            "拒绝常用快捷键后无法继续录入安全组合。");
+    }
+
+    [RequiresNmToolsAppFact]
+    public void RetryHotkey_CommonPasteShortcut_IsRejected()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using var session = env.LaunchSettings();
+
+        session.EnsureSettingsWindowIsForeground();
+        session.Invoke("RetryHotkeyButton");
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("RetryHotkeyButton").Name == "请按键…",
+            Timeout,
+            "点击重试快捷键按钮没有进入录入状态。");
+
+        Press(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_V);
+        var dialog = session.WaitForDialog("NMTools - 快捷键冲突");
+        dialog.FindFirstDescendant(cf => cf.ByControlType(ControlType.Button))!.AsButton().Invoke();
+
+        Assert.Equal("请按键…", session.Find("RetryHotkeyButton").Name);
+        Press(VirtualKeyShort.DELETE);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("RetryHotkeyButton").Name == "未设置",
+            Timeout,
+            "拒绝 Ctrl + V 后无法按 Delete 清空重试快捷键。");
+    }
+
+    [RequiresNmToolsAppFact]
+    public void SavedUnsafeRetryHotkey_IsRejectedOnSave()
+    {
+        using var env = new IsolatedAppEnvironment();
+        env.SeedSettings(
+            new PasteShortcutBindings(),
+            HotkeyModifiers.Control,
+            0x56); // 旧配置把重试键保存成了 Ctrl + V
+
+        using var session = env.LaunchSettings();
+        Assert.Equal("Ctrl + V", session.Find("RetryHotkeyButton").Name);
+
+        session.ClickSaveExpectingPrompt();
+        var dialog = session.WaitForDialog("NMTools - 快捷键冲突");
+        dialog.FindFirstDescendant(cf => cf.ByControlType(ControlType.Button))!.AsButton().Invoke();
+        Assert.False(session.HasExited);
+
+        session.Invoke("RetryHotkeyButton");
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("RetryHotkeyButton").Name == "请按键…",
+            Timeout,
+            "点击重试快捷键按钮没有进入录入状态。");
+        Press(VirtualKeyShort.DELETE);
+        IsolatedAppEnvironment.WaitFor(
+            () => session.Find("RetryHotkeyButton").Name == "未设置",
+            Timeout,
+            "按 Delete 没有清空重试快捷键。");
+        session.ClickSave();
+
+        using var saved = env.ReadSettings();
+        Assert.Equal(0, saved.RootElement.GetProperty("RetryHotkeyVirtualKey").GetInt32());
+    }
+
     private static int MethodOf(JsonDocument document, string slot)
     {
         return document.RootElement
@@ -453,5 +964,28 @@ public sealed class SettingsWindowUiTests
     private static void Press(params VirtualKeyShort[] keys)
     {
         Keyboard.TypeSimultaneously(keys);
+    }
+
+    /// <summary>
+    /// 像真实用户一样先按住修饰键，再按主键。TypeSimultaneously 对 Ctrl+Alt+Space
+    /// 这种系统菜单组合的时序不可靠，会得到和真实键盘不同的结果。
+    /// </summary>
+    private static void PressWithModifiers(
+        VirtualKeyShort firstModifier,
+        VirtualKeyShort secondModifier,
+        VirtualKeyShort key)
+    {
+        Keyboard.Press(firstModifier);
+        Keyboard.Press(secondModifier);
+        try
+        {
+            Keyboard.Press(key);
+            Keyboard.Release(key);
+        }
+        finally
+        {
+            Keyboard.Release(secondModifier);
+            Keyboard.Release(firstModifier);
+        }
     }
 }

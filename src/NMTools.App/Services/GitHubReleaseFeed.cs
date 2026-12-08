@@ -36,16 +36,21 @@ public sealed class GitHubReleaseFeed : IReleaseFeed, IDisposable
     private readonly Uri _latestRedirectUri;
     private readonly Uri _atomUri;
     private readonly Func<string, Uri> _expandedAssetsUriFactory;
+    private readonly bool _betaChannel;
     private bool _disposed;
 
-    public GitHubReleaseFeed(IDiagnosticLog? log = null, HttpMessageHandler? handler = null)
+    public GitHubReleaseFeed(
+        IDiagnosticLog? log = null,
+        HttpMessageHandler? handler = null,
+        UpdateChannel channel = UpdateChannel.Stable)
         : this(
             new Uri(UpdateSource.LatestReleaseRedirectUrl),
             new Uri(UpdateSource.ReleasesAtomUrl),
             tag => new Uri(UpdateSource.ExpandedAssetsUrl(tag)),
             log,
             handler,
-            DefaultTimeout)
+            DefaultTimeout,
+            channel)
     {
     }
 
@@ -58,7 +63,8 @@ public sealed class GitHubReleaseFeed : IReleaseFeed, IDisposable
         Func<string, Uri> expandedAssetsUriFactory,
         IDiagnosticLog? log,
         HttpMessageHandler? handler,
-        TimeSpan timeout)
+        TimeSpan timeout,
+        UpdateChannel channel = UpdateChannel.Stable)
     {
         ArgumentNullException.ThrowIfNull(latestRedirectUri);
         ArgumentNullException.ThrowIfNull(atomUri);
@@ -73,6 +79,7 @@ public sealed class GitHubReleaseFeed : IReleaseFeed, IDisposable
         _expandedAssetsUriFactory = expandedAssetsUriFactory;
         _timeout = timeout;
         _log = log;
+        _betaChannel = channel == UpdateChannel.Beta;
 
         // 生产路径必须自己看 302 的 Location，不能让 HttpClient 替我们跟过去——
         // 跟随之后只能拿到 200 的 HTML 页面，tag 就丢了。注入的测试 handler
@@ -101,18 +108,37 @@ public sealed class GitHubReleaseFeed : IReleaseFeed, IDisposable
 
         try
         {
-            // 1. 最新稳定版 tag。不跟随重定向——302 的 Location 才是答案，
-            //    404 表示上游没有可用的稳定版（含"最新的是预发布"这种情况）。
-            var tagName = await ReadLatestTagAsync(linkedSource.Token).ConfigureAwait(false);
-            if (tagName is null)
+            string? tagName;
+            string? atomXml;
+            if (_betaChannel)
             {
-                return ReleaseFeedResponse.Failure(UpdateCheckFailureReason.InvalidResponse);
+                // 测试版：Atom 包含预发布（ADR 0006 已确认），按 updated 取最新一条
+                // 可解析为数字版本号的 tag。稳定版仍走 latest 的 302 语义。
+                atomXml = await ReadTextOrNullAsync(_atomUri, linkedSource.Token).ConfigureAwait(false);
+                tagName = ReleasesAtomParser.FindLatestTag(atomXml);
+                if (tagName is null)
+                {
+                    _log?.Warn("update.check.betaTagMissing", "atom has no tag in stable version format");
+                    return ReleaseFeedResponse.Failure(UpdateCheckFailureReason.InvalidResponse);
+                }
+
+                _log?.Info("update.check.betaTag", $"tag={tagName}");
+            }
+            else
+            {
+                // 1. 最新稳定版 tag。不跟随重定向——302 的 Location 才是答案，
+                //    404 表示上游没有可用的稳定版（含"最新的是预发布"这种情况）。
+                tagName = await ReadLatestTagAsync(linkedSource.Token).ConfigureAwait(false);
+                if (tagName is null)
+                {
+                    return ReleaseFeedResponse.Failure(UpdateCheckFailureReason.InvalidResponse);
+                }
+
+                // 2. 更新说明。拿不到只是没有说明，不影响更新本身。
+                atomXml = await ReadTextOrNullAsync(_atomUri, linkedSource.Token).ConfigureAwait(false);
             }
 
-            // 2. 更新说明。拿不到只是没有说明，不影响更新本身。
-            var atomXml = await ReadTextOrNullAsync(_atomUri, linkedSource.Token).ConfigureAwait(false);
-
-            // 3. 资产名、体积和摘要。同样允许缺失，只是失去大小和哈希校验。
+            // 资产名、体积和摘要。同样允许缺失，只是失去大小和哈希校验。
             var expandedAssetsHtml = await ReadTextOrNullAsync(
                 _expandedAssetsUriFactory(tagName),
                 linkedSource.Token).ConfigureAwait(false);

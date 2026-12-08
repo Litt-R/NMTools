@@ -1,7 +1,9 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using NMTools.App.Infrastructure;
+using NMTools.App.Interop;
 using NMTools.App.Services;
 using NMTools.Core;
 using NMTools.Core.Updates;
@@ -24,13 +26,19 @@ public partial class SettingsWindow : Window
     private bool _autoStartInitial;
 
     private readonly UpdateService? _updateService;
+    private readonly IDiagnosticLog? _log;
     private string? _editingSlot;
+    private System.Windows.Controls.Button? _editingButton;
 
-    public SettingsWindow(InputBridgeOptions currentOptions, UpdateService? updateService = null)
+    public SettingsWindow(
+        InputBridgeOptions currentOptions,
+        UpdateService? updateService = null,
+        IDiagnosticLog? log = null)
     {
         ArgumentNullException.ThrowIfNull(currentOptions);
         _currentOptions = currentOptions;
         _updateService = updateService;
+        _log = log;
         _pasteBindings = currentOptions.PasteBindings;
         _globalHotkeyModifiers = currentOptions.HotkeyModifiers;
         _globalHotkeyVirtualKey = currentOptions.HotkeyVirtualKey;
@@ -40,6 +48,10 @@ public partial class SettingsWindow : Window
         Loaded += OnLoaded;
         Closing += OnClosing;
         PreviewKeyDown += OnPreviewKeyDown;
+        SourceInitialized += OnSourceInitialized;
+        // 鼠标点击按钮时在 Preview 阶段就进入录入，而不是等 Click（MouseUp 后）。
+        // 否则按钮在鼠标按下后被 Window 的取消逻辑改掉内容/宽度，这次点击会落空。
+        WireShortcutButtonPreviewMouseDown();
         var methods = CreatePasteMethodOptions();
         foreach (var comboBox in GetPasteMethodComboBoxes())
         {
@@ -179,11 +191,71 @@ public partial class SettingsWindow : Window
         e.Handled = true;
     }
 
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        var source = HwndSource.FromHwnd(handle);
+        if (source is not null)
+        {
+            source.AddHook(WindowMessageHook);
+        }
+
+        // 设置窗口不需要文本输入法（延迟只输入数字）。中文输入法会把
+        // Ctrl + Alt + Space 标记成 ImeProcessed，导致默认快捷键无法录入。
+        InputMethod.SetIsInputMethodEnabled(this, false);
+        ImmAssociateContext(handle, IntPtr.Zero);
+    }
+
+    [System.Runtime.InteropServices.DllImport("imm32.dll")]
+    private static extern IntPtr ImmAssociateContext(IntPtr hWnd, IntPtr hIMC);
+
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         Loaded -= OnLoaded;
         Closing -= OnClosing;
         PreviewKeyDown -= OnPreviewKeyDown;
+        SourceInitialized -= OnSourceInitialized;
+    }
+
+    private const int WmSysKeyDown = 0x0104;
+    private const int VkSpace = 0x20;
+
+    /// <summary>
+    /// Alt + Space 是 Windows 的系统菜单组合键，部分情况下 WPF 不会把它路由到
+    /// PreviewKeyDown（或 SystemKey 为 None），导致 Ctrl + Alt + Space 无法录入。
+    /// 在消息层截住 WM_SYSKEYDOWN 并按 Space 走一遍录入逻辑，同时阻止系统菜单。
+    /// </summary>
+    private IntPtr WindowMessageHook(
+        IntPtr hwnd,
+        int message,
+        IntPtr wParam,
+        IntPtr lParam,
+        ref bool handled)
+    {
+        if (message != WmSysKeyDown
+            || wParam.ToInt32() != VkSpace
+            || _editingSlot is null)
+        {
+            return IntPtr.Zero;
+        }
+
+        var source = PresentationSource.FromVisual(this);
+        if (source is null)
+        {
+            return IntPtr.Zero;
+        }
+
+        var args = new System.Windows.Input.KeyEventArgs(
+            Keyboard.PrimaryDevice,
+            source,
+            Environment.TickCount,
+            Key.Space)
+        {
+            RoutedEvent = Keyboard.PreviewKeyDownEvent,
+        };
+        OnPreviewKeyDown(this, args);
+        handled = true;
+        return IntPtr.Zero;
     }
 
     private void OnOuterFramePreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -265,6 +337,7 @@ public partial class SettingsWindow : Window
         _pasteBindings = _pasteBindings
             .ClearShortcut(PasteShortcutAction.Custom)
             .SetCustomInput(null);
+        _log?.Info("hotkey.settings.customCleared", "custom shortcut row cleared");
         CancelShortcutEditing();
         e.Handled = true;
     }
@@ -339,8 +412,10 @@ public partial class SettingsWindow : Window
             ? RemoteMouseButton.Middle
             : RemoteMouseButton.Right;
         _pasteBindings = _pasteBindings.SetCustomInput(new RemoteInput(modifiers, 0, button));
-        _editingSlot = null;
-        UpdateShortcutButtons();
+        _log?.Info(
+            "hotkey.settings.recorded",
+            $"slot=customInput kind=mouse button={button} modifiers={(int)modifiers}");
+        CompleteShortcutEditing();
         e.Handled = true;
     }
 
@@ -380,22 +455,82 @@ public partial class SettingsWindow : Window
         }
 
         _pasteBindings = _pasteBindings.SetCustomInput(input);
-        _editingSlot = null;
-        UpdateShortcutButtons();
+        _log?.Info(
+            "hotkey.settings.recorded",
+            $"slot=customInput kind=keyboard modifiers={(int)input.Modifiers} vk=0x{input.VirtualKey:X2}");
+        CompleteShortcutEditing();
     }
 
     private void OnPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_editingSlot is not null)
+        if (_editingSlot is null)
         {
-            CancelShortcutEditing();
+            return;
         }
+
+        // 点击按钮（尤其是快捷键按钮）时不在这里取消：按钮自己的 Preview 处理器会
+        // 切换/重新进入录入。先取消会刷新按钮内容并改变宽度，可能让本次点击落空，
+        // 表现为“再点一下想重设，结果按键没反应”。
+        if (e.OriginalSource is DependencyObject source
+            && FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(source) is not null)
+        {
+            return;
+        }
+
+        CancelShortcutEditing();
     }
 
     private void CancelShortcutEditing()
     {
         _editingSlot = null;
+        _editingButton = null;
+        SaveButton.IsDefault = true;
         UpdateShortcutButtons();
+    }
+
+    private static bool IsUiAutomationMode =>
+        (System.Windows.Application.Current as App)?.IsUiAutomationMode == true;
+
+    /// <summary>
+    /// 用 RegisterHotKey 即时探测系统级占用，把冲突从“保存后重新注册失败”提前到录入当场。
+    /// 当前运行实例仍占用的组合不能拿来探测，否则会把自己的注册误判成外部冲突。
+    /// </summary>
+    private bool HasExternalHotkeyConflict(HotkeyModifiers modifiers, uint virtualKey, out string? message)
+    {
+        message = null;
+        if (HotkeySafety.TryDescribeUnsafe(modifiers, virtualKey, out message))
+        {
+            _log?.Warn(
+                "hotkey.settings.conflict",
+                $"reason=unsafe slot={_editingSlot} modifiers={(int)modifiers} vk=0x{virtualKey:X2}");
+            return true;
+        }
+
+        if (IsUiAutomationMode || IsCurrentlyRegisteredHotkey(modifiers, virtualKey))
+        {
+            return false;
+        }
+
+        if (!HotkeyProbe.TryCheck(modifiers, virtualKey, out message))
+        {
+            _log?.Warn(
+                "hotkey.settings.conflict",
+                $"reason=systemOccupied slot={_editingSlot} modifiers={(int)modifiers} vk=0x{virtualKey:X2}");
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool IsCurrentlyRegisteredHotkey(HotkeyModifiers modifiers, uint virtualKey)
+    {
+        // 主窗口仍注册着打开设置时的组合。保存时会先注销它们，所以这些值可安全复用；
+        // 如果拿它们去 RegisterHotKey 探测，会返回 1409 被误报成“被其他程序占用”。
+        return (modifiers == _currentOptions.HotkeyModifiers
+                && virtualKey == _currentOptions.HotkeyVirtualKey)
+            || (_currentOptions.HasRetryHotkey
+                && modifiers == _currentOptions.RetryHotkeyModifiers
+                && virtualKey == _currentOptions.RetryHotkeyVirtualKey);
     }
 
     private void LoadCurrentOptions()
@@ -461,6 +596,46 @@ public partial class SettingsWindow : Window
         }
     }
 
+    /// <summary>
+    /// 所有支持快捷键录入的按钮。鼠标左键按下时先在 Preview 阶段进入录入，
+    /// Click 仍保留给 UI Automation 的 Invoke（它只触发 Click，不产生 PreviewMouseDown）。
+    /// </summary>
+    private void WireShortcutButtonPreviewMouseDown()
+    {
+        var buttons = new System.Windows.Controls.Button[]
+        {
+            GlobalHotkeyButton,
+            RetryHotkeyButton,
+            EnterShortcutButton,
+            ControlShiftVShortcutButton,
+            OpenCodeShortcutButton,
+            EmacsShortcutButton,
+            GvimShortcutButton,
+            GenericTerminalShortcutButton,
+            CustomShortcutButton,
+            CustomInputButton,
+        };
+
+        foreach (var button in buttons)
+        {
+            button.AddHandler(
+                UIElement.PreviewMouseLeftButtonDownEvent,
+                new MouseButtonEventHandler(OnShortcutButtonPreviewMouseLeftButtonDown));
+        }
+    }
+
+    private void OnShortcutButtonPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left
+            || sender is not System.Windows.Controls.Button button
+            || button.Tag is not string slot)
+        {
+            return;
+        }
+
+        BeginShortcutEditing(button, slot);
+    }
+
     private void OnShortcutButtonClick(object sender, RoutedEventArgs e)
     {
         if (sender is not System.Windows.Controls.Button button || button.Tag is not string slot)
@@ -468,10 +643,53 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        _editingSlot = slot;
-        button.Content = slot == CustomInputSlot ? "请按键或点鼠标…" : "请按键…";
-        button.Focus();
+        BeginShortcutEditing(button, slot);
         e.Handled = true;
+    }
+
+    private void BeginShortcutEditing(System.Windows.Controls.Button button, string slot)
+    {
+        _editingSlot = slot;
+        _editingButton = button;
+        // 先把所有按钮恢复成实际值：从 A 按钮切换到 B 按钮录入时，A 上残留的
+        // “请按键…”必须清掉，否则界面会同时显示两个录入状态。
+        UpdateShortcutButtons();
+        button.Content = slot == CustomInputSlot ? "请按键或点鼠标…" : "请按键…";
+
+        // Space 在按钮上会激活按钮；录入完成后按钮又收到 Click，会被重新拉回
+        // “请按键…”，看起来像第二次设置没有生效。关闭默认按钮并让隐藏的
+        // 焦点接收点拿键盘焦点，避免 Space/Enter 落到按钮上。
+        SaveButton.IsDefault = false;
+        if (!ShortcutRecordingSink.Focus())
+        {
+            button.Focus();
+        }
+    }
+
+    /// <summary>
+    /// 成功录入后结束编辑，并把焦点还给原按钮。延迟到 Input 优先级，
+    /// 是为了让本次按键的 KeyUp 先结束，避免 Space 的 KeyUp 触发按钮 Click。
+    /// </summary>
+    private void CompleteShortcutEditing()
+    {
+        var target = _editingButton;
+        _editingSlot = null;
+        _editingButton = null;
+        SaveButton.IsDefault = true;
+        UpdateShortcutButtons();
+
+        if (target is not null)
+        {
+            Dispatcher.BeginInvoke(
+                new Action(() =>
+                {
+                    if (target.IsVisible)
+                    {
+                        target.Focus();
+                    }
+                }),
+                System.Windows.Threading.DispatcherPriority.Input);
+        }
     }
 
     private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -481,7 +699,18 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        // Alt + Space 会被 Windows/WPF 当作系统菜单键，部分情况下 SystemKey 是 None。
+        // 录入 Space 组合键时必须把它当作 Space，否则用户设置 Ctrl + Alt + Space 会失败。
+        var key = e.Key == Key.System
+            ? (e.SystemKey == Key.None && Keyboard.IsKeyDown(Key.Space) ? Key.Space : e.SystemKey)
+            : e.Key;
+        // 中文输入法会把 Ctrl + Alt + Space 标记成 ImeProcessed；Space 仍然是按下的，
+        // 这里按物理键状态把它恢复成 Space，否则默认快捷键无法录入。
+        if (key is Key.ImeProcessed or Key.None && Keyboard.IsKeyDown(Key.Space))
+        {
+            key = Key.Space;
+        }
+
         if (_editingSlot == CustomInputSlot)
         {
             HandleCustomInputKey(key, e);
@@ -550,14 +779,17 @@ public partial class SettingsWindow : Window
         var actionToEdit = ToAction(_editingSlot);
         if (actionToEdit is null || _pasteBindings.HasConflict(shortcut, actionToEdit))
         {
+            _log?.Warn("hotkey.settings.conflict", $"reason=duplicate slot={_editingSlot}");
             ShowInfo("这个快捷键已经被其他功能占用，请选择其他组合键。", "NMTools - 快捷键冲突");
             e.Handled = true;
             return;
         }
 
         _pasteBindings = _pasteBindings.SetShortcut(actionToEdit.Value, shortcut);
-        _editingSlot = null;
-        UpdateShortcutButtons();
+        _log?.Info(
+            "hotkey.settings.recorded",
+            $"slot={_editingSlot} modifiers={(int)shortcut.Modifiers} vk=0x{shortcut.VirtualKey:X2}");
+        CompleteShortcutEditing();
         e.Handled = true;
     }
 
@@ -592,22 +824,42 @@ public partial class SettingsWindow : Window
             && modifiers == _retryHotkeyModifiers
             && (uint)virtualKey == _retryHotkeyVirtualKey)
         {
+            _log?.Warn("hotkey.settings.conflict", "reason=mainRetrySame slot=main");
             ShowInfo("唤起气泡快捷键不能与重试粘贴快捷键相同。", "NMTools - 快捷键冲突");
+            return;
+        }
+
+        if (HasExternalHotkeyConflict(modifiers, (uint)virtualKey, out var conflictMessage))
+        {
+            ShowInfo(conflictMessage!, "NMTools - 快捷键冲突");
             return;
         }
 
         _globalHotkeyModifiers = modifiers;
         _globalHotkeyVirtualKey = (uint)virtualKey;
-        _editingSlot = null;
-        UpdateShortcutButtons();
+        _log?.Info(
+            "hotkey.settings.recorded",
+            $"slot=main modifiers={(int)modifiers} vk=0x{(uint)virtualKey:X2}");
+        CompleteShortcutEditing();
     }
 
     private void HandleRetryHotkeyKey(Key key, System.Windows.Input.KeyEventArgs e)
     {
         e.Handled = true;
-        if (key is Key.Escape or Key.Delete or Key.Back)
+        if (key == Key.Escape)
         {
             CancelShortcutEditing();
+            return;
+        }
+
+        // 重试快捷键是可选项：按 Delete / Backspace 清空，不再强制必须设置。
+        // 错误提示里一直说“或清空”，但旧版界面没有实现这个入口。
+        if (key is Key.Delete or Key.Back)
+        {
+            _retryHotkeyModifiers = HotkeyModifiers.None;
+            _retryHotkeyVirtualKey = 0;
+            _log?.Info("hotkey.settings.retryCleared", "retry hotkey cleared by Delete/Backspace");
+            CompleteShortcutEditing();
             return;
         }
 
@@ -631,14 +883,23 @@ public partial class SettingsWindow : Window
 
         if (modifiers == GetSelectedModifiers() && (uint)virtualKey == GetSelectedVirtualKey())
         {
+            _log?.Warn("hotkey.settings.conflict", "reason=retryMainSame slot=retry");
             ShowInfo("重试粘贴快捷键不能与唤起气泡的触发快捷键相同。", "NMTools - 快捷键冲突");
+            return;
+        }
+
+        if (HasExternalHotkeyConflict(modifiers, (uint)virtualKey, out var conflictMessage))
+        {
+            ShowInfo(conflictMessage!, "NMTools - 快捷键冲突");
             return;
         }
 
         _retryHotkeyModifiers = modifiers;
         _retryHotkeyVirtualKey = (uint)virtualKey;
-        _editingSlot = null;
-        UpdateShortcutButtons();
+        _log?.Info(
+            "hotkey.settings.recorded",
+            $"slot=retry modifiers={(int)modifiers} vk=0x{(uint)virtualKey:X2}");
+        CompleteShortcutEditing();
     }
 
     private void ShowInfo(string message, string title)
@@ -682,9 +943,11 @@ public partial class SettingsWindow : Window
         CustomClearButton.Visibility = _pasteBindings.Custom.Shortcut is null && _pasteBindings.Custom.CustomInput is null
             ? Visibility.Collapsed
             : Visibility.Visible;
-        RetryHotkeyButton.Content = HotkeyValidation.IsValidGlobalHotkey(_retryHotkeyModifiers, _retryHotkeyVirtualKey)
-            ? HotkeyFormatter.Format(new PasteShortcut(_retryHotkeyModifiers, _retryHotkeyVirtualKey))
-            : "Ctrl + Alt + V";
+        RetryHotkeyButton.Content = _retryHotkeyModifiers == HotkeyModifiers.None && _retryHotkeyVirtualKey == 0
+            ? "未设置"
+            : HotkeyValidation.IsValidGlobalHotkey(_retryHotkeyModifiers, _retryHotkeyVirtualKey)
+                ? HotkeyFormatter.Format(new PasteShortcut(_retryHotkeyModifiers, _retryHotkeyVirtualKey))
+                : "未设置";
     }
 
     private static string FormatShortcut(PasteShortcut? shortcut, string fallback)
@@ -703,7 +966,17 @@ public partial class SettingsWindow : Window
         var virtualKey = GetSelectedVirtualKey();
         if (!HotkeyValidation.IsValidGlobalHotkey(modifiers, virtualKey))
         {
+            _log?.Warn("hotkey.settings.invalid", "reason=mainIncomplete");
             ShowInfo("请完整设置全局快捷键。", "NMTools - 设置无效");
+            return;
+        }
+
+        // 旧配置可能已经把 Ctrl+V 之类保存成全局热键。即使本次没有修改，
+        // 保存也必须拦住，否则下次启动会再次注册这个会拦截所有粘贴的组合。
+        if (HotkeySafety.TryDescribeUnsafe(modifiers, virtualKey, out var unsafeMainMessage))
+        {
+            _log?.Warn("hotkey.settings.invalid", "reason=mainUnsafe");
+            ShowInfo(unsafeMainMessage!, "NMTools - 快捷键冲突");
             return;
         }
 
@@ -712,23 +985,61 @@ public partial class SettingsWindow : Window
             CancelShortcutEditing();
         }
 
-        if (!HotkeyValidation.IsValidGlobalHotkey(_retryHotkeyModifiers, _retryHotkeyVirtualKey))
+        // 重试快捷键允许完全留空（None + 0），但半成品（只有一侧）不允许保存。
+        var hasRetryHotkey = _retryHotkeyModifiers != HotkeyModifiers.None || _retryHotkeyVirtualKey != 0;
+        if (hasRetryHotkey
+            && !HotkeyValidation.IsValidGlobalHotkey(_retryHotkeyModifiers, _retryHotkeyVirtualKey))
         {
-            ShowInfo("请完整设置重试粘贴全局快捷键。", "NMTools - 设置无效");
+            _log?.Warn("hotkey.settings.invalid", "reason=retryIncomplete");
+            ShowInfo(
+                "重试粘贴快捷键不完整，请重新录入，或按 Delete 清空后再保存。",
+                "NMTools - 设置无效");
             return;
         }
 
-        if (_retryHotkeyVirtualKey != 0
+        if (hasRetryHotkey
+            && HotkeySafety.TryDescribeUnsafe(
+                _retryHotkeyModifiers,
+                _retryHotkeyVirtualKey,
+                out var unsafeRetryMessage))
+        {
+            _log?.Warn("hotkey.settings.invalid", "reason=retryUnsafe");
+            ShowInfo(unsafeRetryMessage!, "NMTools - 快捷键冲突");
+            return;
+        }
+
+        if (hasRetryHotkey
             && _retryHotkeyModifiers == modifiers
             && _retryHotkeyVirtualKey == virtualKey)
         {
+            _log?.Warn("hotkey.settings.invalid", "reason=mainRetrySame");
             ShowInfo("重试粘贴快捷键不能与唤起气泡的触发快捷键相同。", "NMTools - 快捷键冲突");
+            return;
+        }
+
+        // 保存前再探测一次：录入时检查过，但等待用户改其他设置的时间里组合键
+        // 仍可能被别的程序抢走。只探测本次真正变化的组合。
+        if ((modifiers != _currentOptions.HotkeyModifiers
+                || virtualKey != _currentOptions.HotkeyVirtualKey)
+            && HasExternalHotkeyConflict(modifiers, virtualKey, out var hotkeyConflict))
+        {
+            ShowInfo(hotkeyConflict!, "NMTools - 快捷键冲突");
+            return;
+        }
+
+        if ((_retryHotkeyModifiers != _currentOptions.RetryHotkeyModifiers
+                || _retryHotkeyVirtualKey != _currentOptions.RetryHotkeyVirtualKey)
+            && hasRetryHotkey
+            && HasExternalHotkeyConflict(_retryHotkeyModifiers, _retryHotkeyVirtualKey, out var retryConflict))
+        {
+            ShowInfo(retryConflict!, "NMTools - 快捷键冲突");
             return;
         }
 
         if (!int.TryParse(ClipboardSettleDelayTextBox.Text.Trim(), out var settleDelayMs)
             || !InputBridgeOptions.IsValidClipboardSettleDelayMilliseconds(settleDelayMs))
         {
+            _log?.Warn("hotkey.settings.invalid", "reason=settleDelay");
             ShowInfo(
                 $"剪贴板同步等待延迟请输入 {InputBridgeOptions.MinClipboardSettleDelayMilliseconds} 到 {InputBridgeOptions.MaxClipboardSettleDelayMilliseconds} 之间的整数（毫秒）。",
                 "NMTools - 设置无效");
@@ -738,6 +1049,7 @@ public partial class SettingsWindow : Window
         var custom = _pasteBindings.Custom;
         if ((custom.Shortcut is null) != (custom.CustomInput is null))
         {
+            _log?.Warn("hotkey.settings.invalid", "reason=customIncomplete");
             ShowInfo(
                 "自定义行只设置了一侧：左侧快捷键和右侧按键需要同时设置才会生效。\n请补全另一侧，或点击右侧的 ✕ 清空该行后再保存。",
                 "NMTools - 自定义未设置完整");
@@ -746,6 +1058,7 @@ public partial class SettingsWindow : Window
 
         if (GetPasteSlots().Any(slot => slot.ComboBox.SelectedItem is not PasteMethodOption))
         {
+            _log?.Warn("hotkey.settings.invalid", "reason=pasteMethodMissing");
             ShowInfo("请选择每个快捷键对应的粘贴行为。", "NMTools - 设置无效");
             return;
         }
@@ -754,12 +1067,14 @@ public partial class SettingsWindow : Window
 
         if (!_pasteBindings.IsValid())
         {
+            _log?.Warn("hotkey.settings.invalid", "reason=bindingsInvalid");
             ShowInfo("快捷键配置无效：快捷键不能重复；自定义槽位需要左右两侧都设置才会生效。", "NMTools - 设置无效");
             return;
         }
 
         if (!ApplyAutoStart())
         {
+            _log?.Warn("hotkey.settings.invalid", "reason=autoStart");
             return;
         }
 
@@ -774,6 +1089,11 @@ public partial class SettingsWindow : Window
             CheckUpdatesOnStartup = CheckUpdatesOnStartupCheckBox.IsChecked == true,
             PasteBindings = _pasteBindings,
         };
+        _log?.Info(
+            "hotkey.settings.saved",
+            $"mainModifiers={(int)modifiers} mainVk=0x{(uint)virtualKey:X2} "
+            + $"retryModifiers={(int)_retryHotkeyModifiers} retryVk=0x{_retryHotkeyVirtualKey:X2} "
+            + $"hasRetry={hasRetryHotkey}");
         DialogResult = true;
     }
 

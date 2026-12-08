@@ -5,8 +5,9 @@ namespace NMTools.Core.Updates;
 /// 由 <see cref="UpdateManifestComposer"/> 统一判断。
 /// </summary>
 /// <param name="TagName">
-/// 从 <c>releases/latest</c> 的 302 <c>Location</c> 取出并已校验的稳定版 tag。
-/// 为 null 表示上游没有可用的最新稳定版。
+/// 稳定渠道从 <c>releases/latest</c> 的 302 <c>Location</c> 取出并已校验的 tag；
+/// 测试版渠道从 <c>releases.atom</c> 取最新一条可解析为数字版本号的 tag。
+/// 为 null 表示上游没有可用版本。
 /// </param>
 /// <param name="AtomXml">整份 releases Atom 源，用于按 tag 查找更新说明。</param>
 /// <param name="ExpandedAssetsHtml">该 tag 的资产列表片段，用于取资产名、体积和摘要。</param>

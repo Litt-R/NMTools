@@ -22,6 +22,17 @@
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="ClearType">
     <Grid Margin="12">
+        <!-- 快捷键录入期间接收键盘焦点。Space 在按钮上会触发按钮的 Click，
+             导致录入完成后又被重新拉回“请按键…”状态；把焦点移到这里即可避开。 -->
+        <Border x:Name="ShortcutRecordingSink"
+                Focusable="True"
+                Width="1"
+                Height="1"
+                Opacity="0"
+                IsHitTestVisible="False"
+                KeyboardNavigation.IsTabStop="False"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top" />
         <Border CornerRadius="12" Background="#0F172A" Opacity="0.10">
             <Border.Effect>
                 <DropShadowEffect BlurRadius="20" Direction="270" Opacity="0.25" ShadowDepth="5" Color="#0F172A" />
@@ -76,6 +87,7 @@
                                     Grid.Column="1"
                                     Click="OnShortcutButtonClick"
                                     Tag="GlobalHotkey"
+                                    MinWidth="150"
                                     VerticalAlignment="Center"
                                     ToolTip="点击后直接按下全局组合键（如 Ctrl + Alt + Space）；按 Esc 取消录入"
                                     Style="{StaticResource ModernSecondaryButtonStyle}"
@@ -97,8 +109,9 @@
                                     Grid.Column="1"
                                     Click="OnShortcutButtonClick"
                                     Tag="RetryHotkey"
+                                    MinWidth="150"
                                     VerticalAlignment="Center"
-                                    ToolTip="点击后直接按下全局组合键（如 Ctrl + Alt + V）；按 Esc 或点击空白处取消修改"
+                                    ToolTip="点击后直接按下全局组合键（如 Ctrl + Alt + V）；按 Delete 清空，按 Esc 取消修改"
                                     Style="{StaticResource ModernSecondaryButtonStyle}"
                                     Height="30"
                                     Padding="12,0" />
@@ -385,7 +398,7 @@
                     </StackPanel>
                     <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
                         <Button Width="80" Style="{StaticResource ModernSecondaryButtonStyle}" Margin="0,0,8,0" Click="OnCancelButtonClick" Content="取消" />
-                        <Button Width="84" Style="{StaticResource ModernPrimaryButtonStyle}" IsDefault="True" Click="OnSaveClick" Content="保存" />
+                        <Button x:Name="SaveButton" Width="84" Style="{StaticResource ModernPrimaryButtonStyle}" IsDefault="True" Click="OnSaveClick" Content="保存" />
                     </StackPanel>
                 </Grid>
             </Grid>

@@ -108,11 +108,25 @@ public partial class MainWindow : Window
         }
 
         _settingsOpen = true;
+        // 设置窗口要能录入当前已经注册的组合键。全局热键会截获按键，
+        // 如果不注销，用户按“原先的 Ctrl + Alt + Space”只会触发主程序热键，
+        // 设置窗口收不到，表现就是“改回默认值不成功”。
+        var suspendHotkeys = _hotkeyService is { IsMainHotkeyRegistered: true };
+        _log?.Info("hotkey.settings.opened", $"suspendHotkeys={suspendHotkeys}");
+        if (suspendHotkeys)
+        {
+            _hotkeyService!.Unregister();
+            _log?.Info("hotkey.settings.suspended", "global hotkeys unregistered while settings is open");
+        }
+
         try
         {
             // UI 自动化模式不注入更新服务：设置窗口里的「检查更新」按钮会被禁用，
             // 测试不会发起真实网络请求，也不会因为 GitHub 速率限制而随机失败。
-            var settingsWindow = new SettingsWindow(_options, IsUiAutomation ? null : _updateService);
+            var settingsWindow = new SettingsWindow(
+                _options,
+                IsUiAutomation ? null : _updateService,
+                _log);
             // 启动时主窗口保持隐藏，隐藏窗口不能作为 WPF 对话框 Owner。
             // 设置入口来自托盘，因此主窗口隐藏时让设置窗口独立显示。
             if (IsVisible)
@@ -139,6 +153,41 @@ public partial class MainWindow : Window
         finally
         {
             _settingsOpen = false;
+            _log?.Info("hotkey.settings.closed", $"suspendHotkeys={suspendHotkeys}");
+            RestoreHotkeysAfterSettings(suspendHotkeys);
+        }
+    }
+
+    /// <summary>
+    /// 设置窗口关闭后恢复热键。保存成功时 <see cref="ApplyOptions"/> 已经注册了新配置，
+    /// 这里只在确实没有注册时才恢复当前内存配置，避免重复注册。
+    /// </summary>
+    private void RestoreHotkeysAfterSettings(bool suspendHotkeys)
+    {
+        if (!suspendHotkeys || _hotkeyService is null || _hotkeyService.IsMainHotkeyRegistered)
+        {
+            return;
+        }
+
+        try
+        {
+            var complete = _hotkeyService.Register(_options, "settingsClose");
+            if (!complete)
+            {
+                ShowRetryHotkeyUnavailable(_options);
+            }
+        }
+        catch (InvalidOperationException exception)
+        {
+            _log?.Error(
+                "hotkey.register.failed",
+                "stage=settingsClose; global hotkeys could not be restored",
+                exception);
+            System.Windows.MessageBox.Show(
+                $"无法恢复全局快捷键：{exception.Message}\n请在设置中重新选择快捷键。",
+                "NMTools - 快捷键注册失败",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
     }
 
@@ -256,22 +305,81 @@ public partial class MainWindow : Window
         var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)
             ?? throw new InvalidOperationException("无法取得 NMTools 主窗口句柄。");
 
-        _hotkeyService = new GlobalHotkeyService(source);
+        _hotkeyService = new GlobalHotkeyService(source, _log);
         _hotkeyService.HotkeyPressed += OnHotkeyPressed;
         _hotkeyService.RetryHotkeyPressed += OnRetryHotkeyPressed;
 
-        try
-        {
-            _hotkeyService.Register(_options);
-        }
-        catch (InvalidOperationException exception)
+        var fallback = HotkeyFallbackRegistrar.Register(_hotkeyService, _options, "startup", _log);
+        if (!fallback.Success)
         {
             System.Windows.MessageBox.Show(
-                exception.Message,
+                "默认快捷键和备用组合都被其他程序占用，无法注册气泡快捷键。\n"
+                + "请打开设置更换快捷键。",
                 "NMTools - 快捷键注册失败",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
+            return;
         }
+
+        if (fallback.MainChanged || fallback.RetryChanged || fallback.RetryDisabled)
+        {
+            _options = fallback.Options;
+            if (!_appSettingsStore.Save(_options))
+            {
+                _log?.Warn("settings.save.failed", "auto-adjusted hotkeys were not persisted");
+            }
+
+            UpdateShortcutDescription();
+            OptionsChanged?.Invoke(this, _options);
+            ShowFallbackNotice(fallback);
+        }
+    }
+
+    private void ShowFallbackNotice(HotkeyFallbackResult result)
+    {
+        var lines = new List<string>();
+        if (result.MainChanged)
+        {
+            lines.Add($"气泡快捷键已自动改用 {HotkeyFormatter.Format(_options)}。");
+        }
+
+        if (result.RetryChanged && !result.RetryDisabled)
+        {
+            lines.Add($"重试快捷键已自动改用 {HotkeyFormatter.FormatRetry(_options)}。");
+        }
+
+        if (result.RetryDisabled)
+        {
+            lines.Add("重试快捷键被其他程序占用，已暂时停用。");
+        }
+
+        if (lines.Count == 0)
+        {
+            return;
+        }
+
+        System.Windows.MessageBox.Show(
+            string.Join("\n", lines) + "\n\n可在设置中修改。",
+            "NMTools - 快捷键已自动调整",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+    }
+
+    /// <summary>
+    /// 重试快捷键是可选功能，注册失败不应影响已经生效的主快捷键。
+    /// 提示里必须点名具体组合，否则用户会一直去改主快捷键。
+    /// </summary>
+    private void ShowRetryHotkeyUnavailable(InputBridgeOptions options)
+    {
+        var retry = HotkeyFormatter.FormatRetry(options);
+        System.Windows.MessageBox.Show(
+            $"主快捷键已生效，但重试粘贴快捷键 {retry} 被其他程序占用，或与常用快捷键冲突，"
+            + "暂时无法使用。\n\n"
+            + "请打开设置，点击“重试粘贴全局快捷键”后重新录入一个组合，"
+            + "或直接按 Delete 清空它。",
+            "NMTools - 重试快捷键不可用",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
     }
 
     private void ApplyOptions(InputBridgeOptions updatedOptions)
@@ -287,10 +395,11 @@ public partial class MainWindow : Window
         try
         {
             _hotkeyService.Unregister();
-            _hotkeyService.Register(updatedOptions);
+            var retryRegistered = _hotkeyService.Register(updatedOptions, "settings");
             _options = updatedOptions;
             if (!_appSettingsStore.Save(_options))
             {
+                _log?.Warn("settings.save.failed", "hotkey settings were not persisted");
                 ConfirmDialog.ShowAlert(
                     this,
                     "快捷键已在本次运行中生效，但设置文件无法写入。请检查程序目录下 data 文件夹的写入权限。",
@@ -300,16 +409,26 @@ public partial class MainWindow : Window
 
             UpdateShortcutDescription();
             OptionsChanged?.Invoke(this, _options);
+
+            if (!retryRegistered)
+            {
+                ShowRetryHotkeyUnavailable(_options);
+            }
         }
         catch (InvalidOperationException exception)
         {
             try
             {
-                _hotkeyService.Register(_options);
+                _hotkeyService.Register(_options, "rollback");
             }
-            catch (InvalidOperationException)
+            catch (InvalidOperationException rollbackException)
             {
                 // 原快捷键恢复失败时仍保留内存中的旧配置，并提示用户重新启动应用。
+                // 这是真正的“热键全部失效”状态，必须在日志里留下记录。
+                _log?.Error(
+                    "hotkey.register.rollbackFailed",
+                    "the previous hotkey could not be registered again; global hotkeys are inactive",
+                    rollbackException);
             }
 
             ConfirmDialog.ShowAlert(
