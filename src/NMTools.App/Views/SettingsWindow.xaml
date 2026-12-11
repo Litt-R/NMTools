@@ -50,6 +50,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <Border x:Name="DragArea"
@@ -331,12 +332,59 @@
                         CornerRadius="9"
                         SnapsToDevicePixels="True">
                     <StackPanel>
-                        <DockPanel LastChildFill="False" Margin="0,0,0,10">
+                        <TextBlock FontSize="14.5" FontWeight="SemiBold" Foreground="#0F172A" Text="启动与外观" />
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                                <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Text="开机自启动" />
+                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="登录 Windows 后静默启动并驻留托盘，不显示窗口" />
+                            </StackPanel>
+                            <CheckBox x:Name="AutoStartCheckBox"
+                                      AutomationProperties.AutomationId="AutoStartCheckBox"
+                                      Grid.Column="1"
+                                      VerticalAlignment="Center"
+                                      ToolTip="登录 Windows 后自动在后台启动并驻留托盘，不显示窗口"
+                                      Style="{StaticResource ModernToggleSwitchStyle}" />
+                        </Grid>
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                                <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Text="动画与粘贴提示" />
+                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="气泡淡入动画，以及“正在同步剪贴板并粘贴…”小胶囊" />
+                            </StackPanel>
+                            <CheckBox x:Name="VisualEffectsCheckBox"
+                                      AutomationProperties.AutomationId="VisualEffectsCheckBox"
+                                      Grid.Column="1"
+                                      VerticalAlignment="Center"
+                                      ToolTip="开启后具有气泡柔和淡入与“正在同步剪贴板并粘贴…”小胶囊；关闭后气泡无淡入动画且不显示粘贴中胶囊"
+                                      Style="{StaticResource ModernToggleSwitchStyle}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Row="3"
+                        Margin="0,0,0,18"
+                        Padding="18,16"
+                        Background="#FFFFFF"
+                        BorderBrush="#E2E8F0"
+                        BorderThickness="1"
+                        CornerRadius="9"
+                        SnapsToDevicePixels="True">
+                    <StackPanel>
+                        <DockPanel LastChildFill="False" Margin="0,0,0,4">
                             <TextBlock FontSize="14.5"
                                        FontWeight="SemiBold"
                                        Foreground="#0F172A"
                                        VerticalAlignment="Center"
-                                       Text="自动更新" />
+                                       Text="更新" />
                             <Border DockPanel.Dock="Right"
                                     Background="#F1F5F9"
                                     BorderBrush="#E2E8F0"
@@ -351,7 +399,40 @@
                                            Text="当前版本" />
                             </Border>
                         </DockPanel>
+                        <TextBlock Margin="0,0,0,12"
+                                   FontSize="12"
+                                   Foreground="#64748B"
+                                   TextWrapping="Wrap"
+                                   Text="选择稳定版，或优先体验尚未广泛验证的新功能。" />
+
                         <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                                <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Text="更新通道" />
+                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="决定检查更新时接受哪些版本" />
+                            </StackPanel>
+                            <ComboBox x:Name="UpdateChannelComboBox"
+                                      AutomationProperties.AutomationId="UpdateChannelComboBox"
+                                      Grid.Column="1"
+                                      Width="148"
+                                      Height="32"
+                                      VerticalAlignment="Center"
+                                      DisplayMemberPath="DisplayName"
+                                      SelectedValuePath="Channel"
+                                      SelectionChanged="OnUpdateChannelChanged"
+                                      Style="{StaticResource ModernComboBoxStyle}" />
+                        </Grid>
+                        <TextBlock x:Name="UpdateChannelHintText"
+                                   Margin="0,6,0,0"
+                                   FontSize="11.5"
+                                   Foreground="#64748B"
+                                   LineHeight="17"
+                                   TextWrapping="Wrap" />
+
+                        <Grid Margin="0,12,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -371,32 +452,33 @@
                                     Padding="12,0"
                                     Content="检查更新" />
                         </Grid>
-                        <CheckBox x:Name="CheckUpdatesOnStartupCheckBox"
-                                  AutomationProperties.AutomationId="CheckUpdatesOnStartupCheckBox"
-                                  Margin="0,12,0,0"
-                                  HorizontalAlignment="Left"
-                                  Content="启动时自动检查更新"
-                                  ToolTip="每次启动在后台检查一次"
-                                  Style="{StaticResource ModernChipCheckBoxStyle}" />
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                                <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Text="启动时自动检查更新" />
+                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="每次启动在后台检查一次，不轮询" />
+                            </StackPanel>
+                            <CheckBox x:Name="CheckUpdatesOnStartupCheckBox"
+                                      AutomationProperties.AutomationId="CheckUpdatesOnStartupCheckBox"
+                                      Grid.Column="1"
+                                      VerticalAlignment="Center"
+                                      ToolTip="每次启动在后台检查一次"
+                                      Style="{StaticResource ModernToggleSwitchStyle}" />
+                        </Grid>
                     </StackPanel>
                 </Border>
-                <Grid Grid.Row="3">
-                    <StackPanel Orientation="Horizontal"
-                                HorizontalAlignment="Left"
-                                VerticalAlignment="Center">
-                        <CheckBox x:Name="AutoStartCheckBox"
-                                  AutomationProperties.AutomationId="AutoStartCheckBox"
-                                  Margin="0,0,8,0"
-                                  Content="开机自启动"
-                                  ToolTip="登录 Windows 后自动在后台启动并驻留托盘，不显示窗口"
-                                  Style="{StaticResource ModernChipCheckBoxStyle}" />
-                        <CheckBox x:Name="VisualEffectsCheckBox"
-                                  AutomationProperties.AutomationId="VisualEffectsCheckBox"
-                                  Content="动画与粘贴提示"
-                                  ToolTip="开启后具有气泡柔和淡入与“正在同步剪贴板并粘贴…”小胶囊；关闭后气泡无淡入动画且不显示粘贴中胶囊"
-                                  Style="{StaticResource ModernChipCheckBoxStyle}" />
-                    </StackPanel>
-                    <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+
+                <Grid Grid.Row="4" Margin="0,4,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Border Height="1" Margin="0,0,0,16" Background="#E2E8F0" SnapsToDevicePixels="True" />
+                    <StackPanel Grid.Row="1" HorizontalAlignment="Right" Orientation="Horizontal">
                         <Button Width="80" Style="{StaticResource ModernSecondaryButtonStyle}" Margin="0,0,8,0" Click="OnCancelButtonClick" Content="取消" />
                         <Button x:Name="SaveButton" Width="84" Style="{StaticResource ModernPrimaryButtonStyle}" IsDefault="True" Click="OnSaveClick" Content="保存" />
                     </StackPanel>

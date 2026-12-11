@@ -48,14 +48,16 @@ public partial class MainWindow : Window
     public MainWindow(IDiagnosticLog? log = null)
     {
         _log = log;
-        _options = _appSettingsStore.Load() ?? new InputBridgeOptions();
+        _options = _appSettingsStore.Load()
+            ?? new InputBridgeOptions { UpdateChannel = UpdateChannelReader.Read() };
         _clipboardService = new WpfClipboardService(_log);
         _textInjectionService = new SendInputTextInjectionService(_targetWindowService, _log);
         _updateService = new UpdateService(
             AssemblyVersion,
             () => this,
             _log,
-            appDirectory: AppContext.BaseDirectory);
+            appDirectory: AppContext.BaseDirectory,
+            channelAccessor: () => _options.UpdateChannel);
         _updateService.UpdateReadyToApply += OnUpdateReadyToApply;
         InitializeComponent();
         VersionText.Text = VersionLabel.Format(AssemblyVersion);

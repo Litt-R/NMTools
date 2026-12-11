@@ -400,12 +400,35 @@ public sealed class SettingsWindowUiTests
         var versionText = session.Find("CurrentVersionText").Name;
         Assert.Matches(@"^当前 v\d+\.\d+", versionText);
 
+        Assert.Contains("稳定版", session.SelectedName("UpdateChannelComboBox"));
+
         var checkBox = session.Find("CheckUpdatesOnStartupCheckBox").AsCheckBox();
         Assert.Equal(ToggleState.Off, checkBox.ToggleState);
 
         // UI 自动化环境不注入更新服务，按钮必须禁用：测试不得发起真实网络请求。
         var button = session.Find("CheckUpdateButton");
         Assert.False(button.IsEnabled);
+    }
+
+    [RequiresNmToolsAppFact]
+    public void UpdateGroup_ChannelSelectionPersists()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using (var session = env.LaunchSettings())
+        {
+            Assert.Contains("稳定版", session.SelectedName("UpdateChannelComboBox"));
+            session.SelectOption("UpdateChannelComboBox", "抢先体验版", "UpdateChannelOption");
+            Assert.Contains(
+                "抢先体验版",
+                session.Find("UpdateChannelHintText").Name);
+            session.ClickSave();
+        }
+
+        using var saved = env.ReadSettings();
+        Assert.Equal(1, saved.RootElement.GetProperty("UpdateChannel").GetInt32());
+
+        using var reopened = env.LaunchSettings();
+        Assert.Contains("抢先体验版", reopened.SelectedName("UpdateChannelComboBox"));
     }
 
     [RequiresNmToolsAppFact]

@@ -10,9 +10,10 @@ public sealed class SettingsSchemaTests
     [InlineData(5, true)]
     [InlineData(6, true)]
     [InlineData(7, true)]
+    [InlineData(8, true)]
     [InlineData(0, false)]
     [InlineData(-1, false)]
-    [InlineData(8, false)]
+    [InlineData(9, false)]
     [InlineData(99, false)]
     public void IsSupported_OnlyAcceptsVersionsWithinRange(int version, bool expected)
     {
@@ -69,6 +70,6 @@ public sealed class SettingsSchemaTests
     public void CurrentVersion_MatchesStoreFormat()
     {
         // 防回归：Store 保存时写入的就是这个常量。改结构时忘了同步会让旧文件被判为"来自未来版本"。
-        Assert.Equal(7, SettingsSchema.CurrentVersion);
+        Assert.Equal(8, SettingsSchema.CurrentVersion);
     }
 }

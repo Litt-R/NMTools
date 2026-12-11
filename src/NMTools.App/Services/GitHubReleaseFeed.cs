@@ -36,13 +36,14 @@ public sealed class GitHubReleaseFeed : IReleaseFeed, IDisposable
     private readonly Uri _latestRedirectUri;
     private readonly Uri _atomUri;
     private readonly Func<string, Uri> _expandedAssetsUriFactory;
-    private readonly bool _betaChannel;
+    private readonly Func<UpdateChannel> _channelAccessor;
     private bool _disposed;
 
     public GitHubReleaseFeed(
         IDiagnosticLog? log = null,
         HttpMessageHandler? handler = null,
-        UpdateChannel channel = UpdateChannel.Stable)
+        UpdateChannel channel = UpdateChannel.Stable,
+        Func<UpdateChannel>? channelAccessor = null)
         : this(
             new Uri(UpdateSource.LatestReleaseRedirectUrl),
             new Uri(UpdateSource.ReleasesAtomUrl),
@@ -50,7 +51,8 @@ public sealed class GitHubReleaseFeed : IReleaseFeed, IDisposable
             log,
             handler,
             DefaultTimeout,
-            channel)
+            channel,
+            channelAccessor)
     {
     }
 
@@ -64,7 +66,8 @@ public sealed class GitHubReleaseFeed : IReleaseFeed, IDisposable
         IDiagnosticLog? log,
         HttpMessageHandler? handler,
         TimeSpan timeout,
-        UpdateChannel channel = UpdateChannel.Stable)
+        UpdateChannel channel = UpdateChannel.Stable,
+        Func<UpdateChannel>? channelAccessor = null)
     {
         ArgumentNullException.ThrowIfNull(latestRedirectUri);
         ArgumentNullException.ThrowIfNull(atomUri);
@@ -79,7 +82,7 @@ public sealed class GitHubReleaseFeed : IReleaseFeed, IDisposable
         _expandedAssetsUriFactory = expandedAssetsUriFactory;
         _timeout = timeout;
         _log = log;
-        _betaChannel = channel == UpdateChannel.Beta;
+        _channelAccessor = channelAccessor ?? (() => channel);
 
         // 生产路径必须自己看 302 的 Location，不能让 HttpClient 替我们跟过去——
         // 跟随之后只能拿到 200 的 HTML 页面，tag 就丢了。注入的测试 handler
@@ -110,7 +113,8 @@ public sealed class GitHubReleaseFeed : IReleaseFeed, IDisposable
         {
             string? tagName;
             string? atomXml;
-            if (_betaChannel)
+            var betaChannel = _channelAccessor() == UpdateChannel.Beta;
+            if (betaChannel)
             {
                 // 测试版：Atom 包含预发布（ADR 0006 已确认），按 updated 取最新一条
                 // 可解析为数字版本号的 tag。稳定版仍走 latest 的 302 语义。

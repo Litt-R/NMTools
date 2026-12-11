@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text.Json;
+using NMTools.App.Infrastructure;
 using NMTools.Core;
+using NMTools.Core.Updates;
 
 namespace NMTools.App.Infrastructure;
 
@@ -81,6 +83,7 @@ public sealed class AppSettingsStore
             EnableVisualEffects = settings.EnableVisualEffects ?? defaults.EnableVisualEffects,
             // 版本 7 之前的文件没有这个字段，反序列化为 null，按"不勾选"处理。
             CheckUpdatesOnStartup = settings.CheckUpdatesOnStartup ?? defaults.CheckUpdatesOnStartup,
+            UpdateChannel = ResolveUpdateChannel(settings),
             MaxInputLength = IsInputLengthValid(settings.MaxInputLength)
                 ? settings.MaxInputLength
                 : defaults.MaxInputLength,
@@ -120,6 +123,19 @@ public sealed class AppSettingsStore
         return (defaults.RetryHotkeyModifiers, defaults.RetryHotkeyVirtualKey);
     }
 
+    private static UpdateChannel ResolveUpdateChannel(PersistedAppSettings settings)
+    {
+        if (settings.UpdateChannel is UpdateChannel channel
+            && Enum.IsDefined(typeof(UpdateChannel), channel))
+        {
+            return channel;
+        }
+
+        // 版本 7 及更早的文件没有渠道字段。升级时按当前 exe 的编译期默认值补齐：
+        // 从 0.7.5 beta 升上来仍是 Beta，正式包默认 Stable。
+        return UpdateChannelReader.Read();
+    }
+
     public bool Save(InputBridgeOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -137,6 +153,7 @@ public sealed class AppSettingsStore
                     (int)Math.Round(options.PostActivationClipboardSettleDelay.TotalMilliseconds),
                 EnableVisualEffects = options.EnableVisualEffects,
                 CheckUpdatesOnStartup = options.CheckUpdatesOnStartup,
+                UpdateChannel = options.UpdateChannel,
                 MaxInputLength = options.MaxInputLength,
                 PasteBindings = options.PasteBindings,
             };
@@ -174,6 +191,8 @@ public sealed class AppSettingsStore
         public bool? EnableVisualEffects { get; init; }
 
         public bool? CheckUpdatesOnStartup { get; init; }
+
+        public UpdateChannel? UpdateChannel { get; init; }
 
         public int MaxInputLength { get; init; }
 

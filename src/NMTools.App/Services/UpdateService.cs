@@ -32,7 +32,8 @@ public sealed class UpdateService : IDisposable
     private readonly Func<UpdateManifest, Version, Window?, bool>? _promptForUpdate;
     private readonly Func<UpdateManifest, Window?, InstallDecision>? _runInstallFlow;
     private readonly string _appDirectory;
-    private readonly UpdateChannel _channel;
+    private readonly Func<UpdateChannel> _channelAccessor;
+    private UpdateChannel? _channelOverride;
     private int _checking;
     private int _installing;
 
@@ -59,7 +60,8 @@ public sealed class UpdateService : IDisposable
         Func<UpdateManifest, Version, Window?, bool>? promptForUpdate = null,
         Func<UpdateManifest, Window?, InstallDecision>? runInstallFlow = null,
         string? appDirectory = null,
-        UpdateChannel? channel = null)
+        UpdateChannel? channel = null,
+        Func<UpdateChannel>? channelAccessor = null)
     {
         ArgumentNullException.ThrowIfNull(currentVersion);
         ArgumentNullException.ThrowIfNull(ownerAccessor);
@@ -69,13 +71,24 @@ public sealed class UpdateService : IDisposable
         _promptForUpdate = promptForUpdate;
         _runInstallFlow = runInstallFlow;
         _appDirectory = appDirectory ?? AppContext.BaseDirectory;
-        _channel = channel ?? UpdateChannelReader.Read();
+        _channelAccessor = channelAccessor ?? (() => channel ?? UpdateChannelReader.Read());
         _showAlert = showAlert ?? ((message, title, isWarning, owner) =>
             ConfirmDialog.ShowAlert(owner, message, title, isWarning));
-        _feed = new GitHubReleaseFeed(log, handler, _channel);
+        _feed = new GitHubReleaseFeed(log, handler, UpdateChannel.Stable, () => CurrentChannel);
         _checker = new UpdateChecker(_feed, currentVersion);
         _installer = new UpdateInstaller(log, handler);
     }
+
+    /// <summary>
+    /// 设置窗口在用户切换通道但尚未保存时使用的临时覆盖值。
+    /// 传 null 恢复为已保存的 <see cref="InputBridgeOptions.UpdateChannel"/>。
+    /// </summary>
+    public void SetChannelOverride(UpdateChannel? channel)
+    {
+        _channelOverride = channel;
+    }
+
+    private UpdateChannel CurrentChannel => _channelOverride ?? _channelAccessor();
 
     /// <summary>当前是否正在检查或安装，用于禁用按钮、避免重复请求和重复弹窗。</summary>
     public bool IsBusy =>
@@ -107,6 +120,11 @@ public sealed class UpdateService : IDisposable
 
         try
         {
+            var channel = CurrentChannel;
+            _log?.Info(
+                "update.check.start",
+                $"interactive={interactive} channel={channel} currentVersion={_checker.CurrentVersion}");
+
             var startTimestamp = Environment.TickCount64;
             var result = await _checker.CheckAsync(cancellationToken).ConfigureAwait(true);
             _log?.Timing("update.check.finished", Environment.TickCount64 - startTimestamp);
@@ -114,7 +132,7 @@ public sealed class UpdateService : IDisposable
             // 诊断日志只记结论和分类，不记响应正文、更新说明或任何 URL 内容。
             _log?.Info(
                 "update.check.result",
-                $"status={result.Status} reason={result.FailureReason} channel={_channel}"
+                $"status={result.Status} reason={result.FailureReason} channel={channel}"
                 + (result.HttpStatusCode is int code ? $" http={code}" : string.Empty)
                 + (result.Manifest is not null ? $" latest={result.Manifest.Version}" : string.Empty));
 

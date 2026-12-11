@@ -456,14 +456,16 @@ internal sealed class SettingsSession : IDisposable
 
     public void Invoke(string automationId) => Find(automationId).AsButton().Invoke();
 
-    public IReadOnlyList<AutomationElement> ExpandAndGetItems(FlaUI.Core.AutomationElements.ComboBox comboBox)
+    public IReadOnlyList<AutomationElement> ExpandAndGetItems(
+        FlaUI.Core.AutomationElements.ComboBox comboBox,
+        string itemNamePrefix = "PasteMethodOption")
     {
         comboBox.Expand();
         IReadOnlyList<AutomationElement> items = [];
         IsolatedAppEnvironment.WaitFor(
             () =>
             {
-                items = GetPopupItems();
+                items = GetPopupItems(itemNamePrefix);
                 return items.Count > 0;
             },
             TimeSpan.FromSeconds(5),
@@ -471,10 +473,13 @@ internal sealed class SettingsSession : IDisposable
         return items;
     }
 
-    public void SelectOption(string comboAutomationId, string displayName)
+    public void SelectOption(
+        string comboAutomationId,
+        string displayName,
+        string itemNamePrefix = "PasteMethodOption")
     {
         var comboBox = Combo(comboAutomationId);
-        var items = ExpandAndGetItems(comboBox);
+        var items = ExpandAndGetItems(comboBox, itemNamePrefix);
         var option = items.FirstOrDefault(item => item.Name.Contains(displayName, StringComparison.Ordinal));
         Assert.NotNull(option);
         option!.Click();
@@ -576,13 +581,13 @@ internal sealed class SettingsSession : IDisposable
         }
     }
 
-    private IReadOnlyList<AutomationElement> GetPopupItems()
+    private IReadOnlyList<AutomationElement> GetPopupItems(string itemNamePrefix)
     {
         // 弹出层会同时出现在设置窗口子树和顶层窗口列表中，按名称去重。
         return _application.GetAllTopLevelWindows(Automation)
             .SelectMany(window => window.FindAllDescendants())
             .Where(element => element.ControlType == ControlType.ListItem
-                && element.Name.StartsWith("PasteMethodOption", StringComparison.Ordinal))
+                && element.Name.StartsWith(itemNamePrefix, StringComparison.Ordinal))
             .GroupBy(element => element.Name)
             .Select(group => group.First())
             .OrderBy(element => element.BoundingRectangle.Top)

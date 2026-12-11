@@ -1,4 +1,5 @@
 using NMTools.App.Infrastructure;
+using NMTools.Core.Updates;
 
 namespace NMTools.Core.Tests;
 

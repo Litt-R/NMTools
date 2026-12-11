@@ -1,3 +1,5 @@
+using NMTools.Core.Updates;
+
 namespace NMTools.Core;
 
 /// <summary>
@@ -53,6 +55,12 @@ public sealed record InputBridgeOptions
     /// 启动时是否异步检查更新。默认关闭，必须由用户主动勾选；勾选后每次启动只查一次，不轮询。
     /// </summary>
     public bool CheckUpdatesOnStartup { get; init; }
+
+    /// <summary>
+    /// 更新通道。首次安装的默认值由发布包的编译期渠道决定；之后以用户设置为准。
+    /// 切换通道不会自动降级，只接受严格高于当前版本的候选。
+    /// </summary>
+    public UpdateChannel UpdateChannel { get; init; } = NMTools.Core.Updates.UpdateChannel.Stable;
 
     public bool RequireNoMachineTarget { get; init; } = true;
 }

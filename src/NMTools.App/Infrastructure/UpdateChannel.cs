@@ -1,23 +1,14 @@
 using System.Reflection;
+using NMTools.Core.Updates;
 
 namespace NMTools.App.Infrastructure;
 
 /// <summary>
-/// 更新渠道。稳定版只通过 <c>releases/latest</c> 接受正式发布；测试版额外接受
-/// GitHub 上标记为 prerelease 的版本。
+/// 读取编译进程序集的默认更新渠道。元数据缺失或内容无法识别时一律按稳定版处理。
 ///
 /// 默认渠道由构建时的 <c>DefaultUpdateChannel</c> 程序集元数据决定：
 /// 正式包为 <c>Stable</c>，<c>publish-portable.ps1 -Beta</c> 发布时为 <c>Beta</c>。
 /// 发布包不再携带 <c>update-channel.txt</c>，避免多一个可见文件。
-/// </summary>
-public enum UpdateChannel
-{
-    Stable = 0,
-    Beta = 1,
-}
-
-/// <summary>
-/// 读取编译进程序集的默认更新渠道。元数据缺失或内容无法识别时一律按稳定版处理。
 /// </summary>
 public static class UpdateChannelReader
 {

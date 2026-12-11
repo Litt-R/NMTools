@@ -1,6 +1,7 @@
 using System.Text.Json;
 using NMTools.App.Infrastructure;
 using NMTools.Core;
+using NMTools.Core.Updates;
 
 namespace NMTools.Core.Tests;
 
@@ -332,7 +333,7 @@ public sealed class SettingsStoreTests : IDisposable
 
             // 关键断言：文件已经按当前版本重写。
             using var document = JsonDocument.Parse(File.ReadAllText(path));
-            Assert.Equal(7, document.RootElement.GetProperty("Version").GetInt32());
+            Assert.Equal(8, document.RootElement.GetProperty("Version").GetInt32());
             Assert.True(document.RootElement.TryGetProperty("CheckUpdatesOnStartup", out _));
         }
         finally
@@ -423,7 +424,7 @@ public sealed class SettingsStoreTests : IDisposable
             Assert.True(loaded.PasteBindings.IsValid());
             // 迁移后落盘为当前版本。
             using var document = JsonDocument.Parse(File.ReadAllText(path));
-            Assert.Equal(7, document.RootElement.GetProperty("Version").GetInt32());
+            Assert.Equal(8, document.RootElement.GetProperty("Version").GetInt32());
         }
         finally
         {
@@ -509,6 +510,80 @@ public sealed class SettingsStoreTests : IDisposable
             Assert.False(loaded!.HasRetryHotkey);
             Assert.Equal(HotkeyModifiers.None, loaded.RetryHotkeyModifiers);
             Assert.Equal(0u, loaded.RetryHotkeyVirtualKey);
+        }
+        finally
+        {
+            DeleteIfExists(path, path + ".bak");
+        }
+    }
+
+    [Fact]
+    public void AppSettingsStore_PersistsUpdateChannel()
+    {
+        var fileName = $"test-{Guid.NewGuid():N}.json";
+        var path = Path.Combine(AppContext.BaseDirectory, "data", fileName);
+        try
+        {
+            var store = new AppSettingsStore(fileName);
+            var options = new InputBridgeOptions { UpdateChannel = UpdateChannel.Beta };
+
+            Assert.True(store.Save(options));
+            var loaded = store.Load();
+
+            Assert.NotNull(loaded);
+            Assert.Equal(UpdateChannel.Beta, loaded!.UpdateChannel);
+        }
+        finally
+        {
+            DeleteIfExists(path, path + ".bak");
+        }
+    }
+
+    [Fact]
+    public void AppSettingsStore_LegacySettingsWithoutChannel_UsesBuildDefault()
+    {
+        var fileName = $"test-{Guid.NewGuid():N}.json";
+        var path = Path.Combine(AppContext.BaseDirectory, "data", fileName);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, BuildVersion6Settings(hotkeyVirtualKey: 0x41, settleDelayMs: 400));
+
+            var loaded = new AppSettingsStore(fileName).Load();
+
+            Assert.NotNull(loaded);
+            // 测试构建没有 DefaultUpdateChannel=Beta，因此默认稳定版。
+            Assert.Equal(UpdateChannel.Stable, loaded!.UpdateChannel);
+        }
+        finally
+        {
+            DeleteIfExists(path, path + ".bak");
+        }
+    }
+
+    [Fact]
+    public void AppSettingsStore_InvalidUpdateChannel_FallsBackToBuildDefault()
+    {
+        var fileName = $"test-{Guid.NewGuid():N}.json";
+        var path = Path.Combine(AppContext.BaseDirectory, "data", fileName);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, """
+            {
+              "Version": 8,
+              "HotkeyModifiers": 3,
+              "HotkeyVirtualKey": 32,
+              "UpdateChannel": 99,
+              "MaxInputLength": 100000,
+              "PasteBindings": {}
+            }
+            """);
+
+            var loaded = new AppSettingsStore(fileName).Load();
+
+            Assert.NotNull(loaded);
+            Assert.Equal(UpdateChannel.Stable, loaded!.UpdateChannel);
         }
         finally
         {

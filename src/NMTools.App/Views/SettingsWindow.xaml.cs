@@ -44,8 +44,7 @@ public partial class SettingsWindow : Window
         _globalHotkeyVirtualKey = currentOptions.HotkeyVirtualKey;
         _retryHotkeyModifiers = currentOptions.RetryHotkeyModifiers;
         _retryHotkeyVirtualKey = currentOptions.RetryHotkeyVirtualKey;
-        InitializeComponent();
-        Loaded += OnLoaded;
+        InitializeComponent();        Loaded += OnLoaded;
         Closing += OnClosing;
         PreviewKeyDown += OnPreviewKeyDown;
         SourceInitialized += OnSourceInitialized;
@@ -58,6 +57,8 @@ public partial class SettingsWindow : Window
             comboBox.ItemsSource = methods;
             ConfigureComboBoxSelection(comboBox);
         }
+
+        UpdateChannelComboBox.ItemsSource = CreateUpdateChannelOptions();
 
         LoadCurrentOptions();
     }
@@ -149,6 +150,7 @@ public partial class SettingsWindow : Window
             || !string.Equals(ClipboardSettleDelayTextBox.Text.Trim(), currentDelayText, StringComparison.Ordinal)
             || _currentOptions.EnableVisualEffects != (VisualEffectsCheckBox.IsChecked == true)
             || _currentOptions.CheckUpdatesOnStartup != (CheckUpdatesOnStartupCheckBox.IsChecked == true)
+            || _currentOptions.UpdateChannel != GetSelectedUpdateChannel()
             || _currentOptions.PasteBindings != GetCurrentUiBindings()
             || (AutoStartCheckBox.IsChecked == true) != _autoStartInitial;
     }
@@ -211,6 +213,8 @@ public partial class SettingsWindow : Window
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        // 关闭设置窗口后回到已保存的渠道；未保存的临时选择不能影响后续检查。
+        _updateService?.SetChannelOverride(null);
         Loaded -= OnLoaded;
         Closing -= OnClosing;
         PreviewKeyDown -= OnPreviewKeyDown;
@@ -553,7 +557,10 @@ public partial class SettingsWindow : Window
 
         UpdateShortcutButtons();
         CheckUpdatesOnStartupCheckBox.IsChecked = _currentOptions.CheckUpdatesOnStartup;
-        CurrentVersionText.Text = $"当前 {UpdateDisplay.FormatVersion(AssemblyVersion)}";
+        UpdateChannelComboBox.SelectedValue = _currentOptions.UpdateChannel;
+        UpdateChannelHintText.Text = BuildUpdateChannelHint(_currentOptions.UpdateChannel);
+        CurrentVersionText.Text =
+            $"当前 {UpdateDisplay.FormatVersion(AssemblyVersion)} · {FormatChannelLabel(UpdateChannelReader.Read())}";
         if (_updateService is null)
         {
             // UI 自动化或测试环境没有注入服务时禁用按钮，避免误发起真实网络请求。
@@ -572,10 +579,21 @@ public partial class SettingsWindow : Window
     {
         e.Handled = true;
         var updateService = _updateService;
-        if (updateService is null || updateService.IsBusy)
+        if (updateService is null)
         {
+            _log?.Info("update.check.clicked", "result=ignored reason=serviceUnavailable");
             return;
         }
+
+        if (updateService.IsBusy)
+        {
+            _log?.Info("update.check.clicked", "result=ignored reason=busy");
+            return;
+        }
+
+        _log?.Info(
+            "update.check.clicked",
+            $"channel={GetSelectedUpdateChannel()} savedChannel={_currentOptions.UpdateChannel}");
 
         // 用按钮自身显示进度，不额外占用一行文字；
         // 窗口可能在等待期间被关闭，因此结果回写前先确认控件仍可用。
@@ -594,6 +612,50 @@ public partial class SettingsWindow : Window
                 CheckUpdateButton.IsEnabled = true;
             }
         }
+    }
+
+    private UpdateChannel GetSelectedUpdateChannel()
+    {
+        return UpdateChannelComboBox.SelectedItem is UpdateChannelOption option
+            ? option.Channel
+            : UpdateChannel.Stable;
+    }
+
+    private void OnUpdateChannelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var selected = GetSelectedUpdateChannel();
+        if (UpdateChannelHintText is not null)
+        {
+            UpdateChannelHintText.Text = BuildUpdateChannelHint(selected);
+        }
+
+        // 构造窗口时初始化下拉框也会触发一次；那不是用户点击，不记录也不设置临时覆盖。
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        _updateService?.SetChannelOverride(selected);
+        _log?.Info(
+            "update.channel.selected",
+            $"from={_currentOptions.UpdateChannel} to={selected}");
+    }
+
+    private static string FormatChannelLabel(UpdateChannel channel)
+    {
+        return channel == UpdateChannel.Beta ? "抢先体验版" : "稳定版";
+    }
+
+    private static string BuildUpdateChannelHint(UpdateChannel selected)
+    {
+        if (selected == UpdateChannel.Beta)
+        {
+            return "抢先体验版会先收到尚未经过大量用户验证的版本，可能包含未完全稳定的改动。";
+        }
+
+        return UpdateChannelReader.Read() == UpdateChannel.Beta
+            ? "当前安装的是抢先体验版。切回稳定版不会自动降级，要等下一个更高的正式版发布后才会更新。"
+            : "只接收正式发布，更新频率较低。";
     }
 
     /// <summary>
@@ -1078,6 +1140,14 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        var updateChannel = GetSelectedUpdateChannel();
+        if (updateChannel != _currentOptions.UpdateChannel)
+        {
+            _log?.Info(
+                "update.channel.saved",
+                $"from={_currentOptions.UpdateChannel} to={updateChannel}");
+        }
+
         UpdatedOptions = _currentOptions with
         {
             HotkeyModifiers = modifiers,
@@ -1087,13 +1157,14 @@ public partial class SettingsWindow : Window
             PostActivationClipboardSettleDelay = TimeSpan.FromMilliseconds(settleDelayMs),
             EnableVisualEffects = VisualEffectsCheckBox.IsChecked == true,
             CheckUpdatesOnStartup = CheckUpdatesOnStartupCheckBox.IsChecked == true,
+            UpdateChannel = updateChannel,
             PasteBindings = _pasteBindings,
         };
         _log?.Info(
             "hotkey.settings.saved",
             $"mainModifiers={(int)modifiers} mainVk=0x{(uint)virtualKey:X2} "
             + $"retryModifiers={(int)_retryHotkeyModifiers} retryVk=0x{_retryHotkeyVirtualKey:X2} "
-            + $"hasRetry={hasRetryHotkey}");
+            + $"hasRetry={hasRetryHotkey} updateChannel={updateChannel}");
         DialogResult = true;
     }
 
@@ -1135,7 +1206,18 @@ public partial class SettingsWindow : Window
         };
     }
 
+    private static IReadOnlyList<UpdateChannelOption> CreateUpdateChannelOptions()
+    {
+        return new[]
+        {
+            new UpdateChannelOption(UpdateChannel.Stable, "稳定版"),
+            new UpdateChannelOption(UpdateChannel.Beta, "抢先体验版"),
+        };
+    }
+
     private sealed record PasteMethodOption(PasteMethod Method, string DisplayName);
+
+    private sealed record UpdateChannelOption(UpdateChannel Channel, string DisplayName);
 
     private static class NativeMethods
     {

@@ -11,7 +11,7 @@ namespace NMTools.Core;
 public static class SettingsSchema
 {
     /// <summary>当前写入的版本号。每次改变持久化结构就加 1。</summary>
-    public const int CurrentVersion = 7;
+    public const int CurrentVersion = 8;
 
     /// <summary>能够读取并迁移的最早版本号。</summary>
     public const int OldestSupportedVersion = 1;
