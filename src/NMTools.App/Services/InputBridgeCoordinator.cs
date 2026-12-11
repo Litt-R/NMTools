@@ -57,6 +57,11 @@ public sealed class InputBridgeCoordinator
     /// </summary>
     public string Trigger { get; init; } = "submit";
 
+    /// <summary>
+    /// 连续第几次重试（从 1 开始）。仅 <see cref="Trigger"/> 为 retry 时参与同步等待计算。
+    /// </summary>
+    public int RetryAttempt { get; init; }
+
     private static bool RequiresTarget(PasteMethod method)
     {
         return method is not PasteMethod.None and not PasteMethod.ClipboardOnly;
@@ -69,7 +74,8 @@ public sealed class InputBridgeCoordinator
         var stopwatch = Stopwatch.StartNew();
         _log?.Info(
             "bridge.run.start",
-            $"run={_runId} trigger={Trigger} method={_pasteMethod} target={DescribeTarget(target)}");
+            $"run={_runId} trigger={Trigger} method={_pasteMethod} target={DescribeTarget(target)}"
+            + (Trigger == "retry" && RetryAttempt > 0 ? $" retryAttempt={RetryAttempt}" : string.Empty));
         try
         {
             await RunCoreAsync(target, cancellationToken);
@@ -248,12 +254,14 @@ public sealed class InputBridgeCoordinator
         LogIfClipboardChanged("beforeRewrite2", baseline);
         await _clipboardService.SetTextAsync(text, cancellationToken);
         baseline = _clipboardSequence();
-        await Task.Delay(_options.PostActivationClipboardSettleDelay, cancellationToken);
+        var settleDelay = ResolveClipboardSettleDelay();
+        await Task.Delay(settleDelay, cancellationToken);
         LogIfClipboardChanged("beforePaste", baseline);
         _log?.Info(
             "bridge.run.clipboardRewritten",
             $"rewriteDelayMs={_options.PostActivationClipboardRewriteDelay.TotalMilliseconds} "
-            + $"settleDelayMs={_options.PostActivationClipboardSettleDelay.TotalMilliseconds}");
+            + $"settleDelayMs={settleDelay.TotalMilliseconds}"
+            + (Trigger == "retry" && RetryAttempt > 0 ? $" retryAttempt={RetryAttempt}" : string.Empty));
 
         if (!_targetWindowService.IsValidTarget(target, _options)
             || !_targetWindowService.IsForegroundTarget(target))
@@ -284,6 +292,15 @@ public sealed class InputBridgeCoordinator
         _log?.Info(
             "bridge.run.pasteSent",
             $"method={_pasteMethod} elapsedMs={pasteStopwatch.ElapsedMilliseconds}");
+    }
+
+    private TimeSpan ResolveClipboardSettleDelay()
+    {
+        // 重试会重新写入剪贴板；连续重试时逐次加长等待，避免每次都在
+        // 上一次同步完成前发出粘贴动作。首次提交仍使用全局配置值。
+        return Trigger == "retry" && RetryAttempt > 0
+            ? RetrySyncPolicy.GetSettleDelay(_options.PostActivationClipboardSettleDelay, RetryAttempt)
+            : _options.PostActivationClipboardSettleDelay;
     }
 
     private void LogIfClipboardChanged(string stage, uint baseline)

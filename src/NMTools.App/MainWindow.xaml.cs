@@ -27,6 +27,8 @@ public partial class MainWindow : Window
     private string? _unsentDraftText;
     private int _inputFlowActive;
     private int _retryQueued;
+    private int _retryAttempt;
+    private long _lastRetryTimestamp;
     private bool _settingsOpen;
     private bool _allowClose;
     private bool _resourcesDisposed;
@@ -649,6 +651,10 @@ public partial class MainWindow : Window
             _lastSubmittedPasteAction = selectedAction;
             _lastSubmitTimestamp = Stopwatch.GetTimestamp();
 
+            // 新的提交会重新走完整流程，重试计数和长等待都从头开始。
+            _retryAttempt = 0;
+            _lastRetryTimestamp = 0;
+
             Interlocked.Exchange(ref _retryQueued, 0);
             var toast = ShowStatusToast(target.BubbleAnchorPosition, "正在同步剪贴板并粘贴…");
             try
@@ -743,10 +749,22 @@ public partial class MainWindow : Window
 
     private async Task<string?> ExecuteRetryCoreAsync()
     {
+        // 距上一次重试已经很久时，上一次同步早已结束；重新从第一次重试的短等待开始，
+        // 避免用户隔几分钟后按一次却要等满上限。
+        if (_lastRetryTimestamp != 0
+            && Stopwatch.GetElapsedTime(_lastRetryTimestamp) >= TimeSpan.FromSeconds(60))
+        {
+            _retryAttempt = 0;
+        }
+
+        _retryAttempt++;
+        _lastRetryTimestamp = Stopwatch.GetTimestamp();
+
         // 短间隔内按重试，几乎等同于"刚才那次没粘上"，是日志里最接近"失败"的信号；应用自身无法确认远端结果。
         _log?.Info(
             "bridge.retry.requested",
-            $"sinceLastSubmitMs={DescribeSinceLastSubmit()} hasLastText={!string.IsNullOrEmpty(_lastSubmittedText)} "
+            $"attempt={_retryAttempt} sinceLastSubmitMs={DescribeSinceLastSubmit()} "
+            + $"hasLastText={!string.IsNullOrEmpty(_lastSubmittedText)} "
             + $"lastTextLength={_lastSubmittedText?.Length ?? 0}");
 
         var target = _lastSubmittedTarget;
@@ -780,6 +798,7 @@ public partial class MainWindow : Window
                 _log)
             {
                 Trigger = "retry",
+                RetryAttempt = _retryAttempt,
             };
             coordinator.OperationFailed += (_, msg) => failureMessage = msg;
             if (!string.IsNullOrEmpty(lastText))
