@@ -47,6 +47,8 @@ if (Test-Path $updaterStagingDirectory) {
 New-Item -ItemType Directory -Force -Path $stagingDirectory | Out-Null
 New-Item -ItemType Directory -Force -Path $updaterStagingDirectory | Out-Null
 
+$defaultChannel = if ($Beta) { 'Beta' } else { 'Stable' }
+
 & $dotnet publish $projectFile `
     --configuration Release `
     --runtime win-x64 `
@@ -55,7 +57,8 @@ New-Item -ItemType Directory -Force -Path $updaterStagingDirectory | Out-Null
     --no-restore `
     -p:PublishSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=true
+    -p:EnableCompressionInSingleFile=true `
+    -p:DefaultUpdateChannel=$defaultChannel
 
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed with exit code $LASTEXITCODE"
@@ -123,13 +126,8 @@ if (Test-Path $dataBackupDirectory) {
     Write-Host "已还原用户设置：$dataDirectory" -ForegroundColor Yellow
 }
 
-# 测试版渠道标记：更新检查会额外接受 GitHub 上标记为 prerelease 的版本。
-# 文件放在 program\ 内，随更新包一起替换；正式包不带这个文件，因此从测试版
-# 升级到正式版后会自动回到稳定渠道。见 ADR 0007。
-if ($Beta) {
-    Set-Content -LiteralPath (Join-Path $programDirectory 'update-channel.txt') -Value 'beta' -Encoding ascii
-    Write-Host '已写入测试版渠道标记：program\update-channel.txt' -ForegroundColor Yellow
-}
+# 更新渠道已经编进 NMTools.App.exe 的程序集元数据（DefaultUpdateChannel），
+# 发布包不再携带 update-channel.txt。见 ADR 0007。
 
 $hiddenLauncher = @'
 Set shell = CreateObject("WScript.Shell")

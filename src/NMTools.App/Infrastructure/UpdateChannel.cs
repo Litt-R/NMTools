@@ -1,11 +1,14 @@
-using System.IO;
+using System.Reflection;
 
 namespace NMTools.App.Infrastructure;
 
 /// <summary>
 /// 更新渠道。稳定版只通过 <c>releases/latest</c> 接受正式发布；测试版额外接受
-/// GitHub 上标记为 prerelease 的版本。渠道由发布包里的 <c>update-channel.txt</c>
-/// 决定，不写入用户设置，避免用户无意中切到未验证的版本。
+/// GitHub 上标记为 prerelease 的版本。
+///
+/// 默认渠道由构建时的 <c>DefaultUpdateChannel</c> 程序集元数据决定：
+/// 正式包为 <c>Stable</c>，<c>publish-portable.ps1 -Beta</c> 发布时为 <c>Beta</c>。
+/// 发布包不再携带 <c>update-channel.txt</c>，避免多一个可见文件。
 /// </summary>
 public enum UpdateChannel
 {
@@ -14,34 +17,30 @@ public enum UpdateChannel
 }
 
 /// <summary>
-/// 读取发布包内的渠道标记。文件缺失、不可读或内容无法识别时一律按稳定版处理：
-/// 正式包不需要携带任何额外文件，只有测试版发布会写入 <c>beta</c>。
+/// 读取编译进程序集的默认更新渠道。元数据缺失或内容无法识别时一律按稳定版处理。
 /// </summary>
 public static class UpdateChannelReader
 {
-    public const string FileName = "update-channel.txt";
+    public const string MetadataKey = "DefaultUpdateChannel";
 
-    public static UpdateChannel Read(string appDirectory)
+    public static UpdateChannel Read()
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(appDirectory);
+        var value = typeof(UpdateChannelReader).Assembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => string.Equals(attribute.Key, MetadataKey, StringComparison.Ordinal))
+            ?.Value;
 
-        try
-        {
-            var path = Path.Combine(appDirectory, FileName);
-            if (!File.Exists(path))
-            {
-                return UpdateChannel.Stable;
-            }
+        return Parse(value);
+    }
 
-            var text = File.ReadAllText(path).Trim();
-            return string.Equals(text, "beta", StringComparison.OrdinalIgnoreCase)
-                ? UpdateChannel.Beta
-                : UpdateChannel.Stable;
-        }
-        catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-        {
-            return UpdateChannel.Stable;
-        }
+    /// <summary>
+    /// 只识别 <c>beta</c>（不区分大小写，忽略首尾空白）；其他值都按稳定版处理。
+    /// 单独暴露给测试，避免测试必须重新构建程序集才能覆盖各种元数据内容。
+    /// </summary>
+    public static UpdateChannel Parse(string? value)
+    {
+        return string.Equals(value?.Trim(), "beta", StringComparison.OrdinalIgnoreCase)
+            ? UpdateChannel.Beta
+            : UpdateChannel.Stable;
     }
 }

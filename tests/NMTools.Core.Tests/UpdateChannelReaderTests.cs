@@ -3,67 +3,28 @@ using NMTools.App.Infrastructure;
 namespace NMTools.Core.Tests;
 
 /// <summary>
-/// 发布包内的更新渠道标记。正式包不带文件、默认稳定渠道；测试版包带 beta 文件，
-/// 且文件随更新包替换，所以测试版用户升级后仍留在测试渠道。
+/// 默认更新渠道来自程序集元数据，不再是发布包里的文件。
+/// 正式构建默认 Stable；-Beta 发布通过 DefaultUpdateChannel=Beta 覆盖。
 /// </summary>
-public sealed class UpdateChannelReaderTests : IDisposable
+public sealed class UpdateChannelReaderTests
 {
-    private readonly string _directory = Path.Combine(
-        Path.GetTempPath(),
-        "NMTools.UpdateChannelTests",
-        Guid.NewGuid().ToString("N"));
-
-    public UpdateChannelReaderTests()
-    {
-        Directory.CreateDirectory(_directory);
-    }
-
     [Fact]
-    public void MissingFile_IsStable()
+    public void Read_DefaultTestBuild_IsStable()
     {
-        Assert.Equal(UpdateChannel.Stable, UpdateChannelReader.Read(_directory));
-    }
-
-    [Fact]
-    public void BetaFile_IsBeta()
-    {
-        File.WriteAllText(
-            Path.Combine(_directory, UpdateChannelReader.FileName),
-            "beta\n");
-
-        Assert.Equal(UpdateChannel.Beta, UpdateChannelReader.Read(_directory));
+        // 测试构建不传 DefaultUpdateChannel，因此 App 项目使用默认值 Stable。
+        Assert.Equal(UpdateChannel.Stable, UpdateChannelReader.Read());
     }
 
     [Theory]
-    [InlineData("")]
-    [InlineData("stable")]
-    [InlineData("unknown")]
-    public void OtherContent_IsStable(string content)
+    [InlineData("beta", UpdateChannel.Beta)]
+    [InlineData("BETA", UpdateChannel.Beta)]
+    [InlineData(" beta ", UpdateChannel.Beta)]
+    [InlineData("stable", UpdateChannel.Stable)]
+    [InlineData("", UpdateChannel.Stable)]
+    [InlineData(null, UpdateChannel.Stable)]
+    [InlineData("unknown", UpdateChannel.Stable)]
+    public void Parse_RecognizesOnlyBeta(string? value, UpdateChannel expected)
     {
-        File.WriteAllText(
-            Path.Combine(_directory, UpdateChannelReader.FileName),
-            content);
-
-        Assert.Equal(UpdateChannel.Stable, UpdateChannelReader.Read(_directory));
-    }
-
-    [Fact]
-    public void MissingDirectory_IsStable()
-    {
-        Assert.Equal(UpdateChannel.Stable, UpdateChannelReader.Read(Path.Combine(_directory, "missing")));
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(_directory, recursive: true);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        Assert.Equal(expected, UpdateChannelReader.Parse(value));
     }
 }

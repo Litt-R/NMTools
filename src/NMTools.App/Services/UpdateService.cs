@@ -69,7 +69,7 @@ public sealed class UpdateService : IDisposable
         _promptForUpdate = promptForUpdate;
         _runInstallFlow = runInstallFlow;
         _appDirectory = appDirectory ?? AppContext.BaseDirectory;
-        _channel = channel ?? UpdateChannelReader.Read(_appDirectory);
+        _channel = channel ?? UpdateChannelReader.Read();
         _showAlert = showAlert ?? ((message, title, isWarning, owner) =>
             ConfirmDialog.ShowAlert(owner, message, title, isWarning));
         _feed = new GitHubReleaseFeed(log, handler, _channel);
