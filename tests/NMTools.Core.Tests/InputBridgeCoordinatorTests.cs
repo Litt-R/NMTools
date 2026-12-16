@@ -408,6 +408,57 @@ public sealed class InputBridgeCoordinatorTests
         Assert.All(log.Entries, e => Assert.DoesNotContain("SECRET-PAYLOAD-123", e.Message));
     }
 
+    [Fact]
+    public async Task ForegroundStolenAfterActivation_AbortsPasteAndKeepsNewText()
+    {
+        var log = new FakeLog();
+        var targetService = new FakeTargetWindowService { LoseForegroundAfterActivate = true };
+        var clipboard = new FakeClipboardService();
+        var injector = new FakeTextInjectionService();
+        var coordinator = CreateLoggedCoordinator(
+            log,
+            injector,
+            sequence: Sequence(7),
+            targetService: targetService,
+            clipboard: clipboard);
+
+        await coordinator.RunAsync(CreateTarget());
+
+        Assert.Equal(1, targetService.ActivateCount);
+        Assert.Equal(0, injector.PasteCount);
+        Assert.Equal("new text", clipboard.LastText);
+        Assert.Contains("after activation", log.Single("bridge.run.lostForeground"));
+    }
+
+    [Fact]
+    public async Task RetryPaste_ForegroundStolenAfterActivation_AbortsRetryAndKeepsNewText()
+    {
+        var log = new FakeLog();
+        var targetService = new FakeTargetWindowService { LoseForegroundAfterActivate = true };
+        var clipboard = new FakeClipboardService();
+        var injector = new FakeTextInjectionService();
+        var coordinator = new InputBridgeCoordinator(
+            targetService,
+            clipboard,
+            injector,
+            new InputBridgeOptions
+            {
+                PreActivationClipboardDelay = TimeSpan.Zero,
+                PostActivationClipboardRewriteDelay = TimeSpan.Zero,
+                PostActivationClipboardSettleDelay = TimeSpan.Zero,
+                PasteDelay = TimeSpan.Zero,
+            },
+            () => "new text",
+            pasteAction: null,
+            log: log);
+
+        await coordinator.RetryPasteAsync(CreateTarget());
+
+        Assert.Equal(1, targetService.ActivateCount);
+        Assert.Equal(0, injector.PasteCount);
+        Assert.Contains("process=nxplayer", log.Single("bridge.retry.lostForeground"));
+    }
+
     private static string RunIdOf(string message)
     {
         var start = message.IndexOf("run=", StringComparison.Ordinal) + 4;
@@ -427,11 +478,13 @@ public sealed class InputBridgeCoordinatorTests
         Func<uint> sequence,
         Func<string?>? contentOwner = null,
         string trigger = "submit",
-        string text = "new text")
+        string text = "new text",
+        FakeTargetWindowService? targetService = null,
+        FakeClipboardService? clipboard = null)
     {
         return new InputBridgeCoordinator(
-            new FakeTargetWindowService(),
-            new FakeClipboardService(),
+            targetService ?? new FakeTargetWindowService(),
+            clipboard ?? new FakeClipboardService(),
             injector,
             new InputBridgeOptions
             {
@@ -512,18 +565,27 @@ public sealed class InputBridgeCoordinatorTests
 
         public bool CanActivate { get; init; } = true;
 
+        public bool IsForeground { get; set; } = true;
+
+        public bool LoseForegroundAfterActivate { get; init; }
+
         public int ActivateCount { get; private set; }
 
         public TargetWindow? CaptureForegroundWindow() => CreateTarget();
 
         public bool IsValidTarget(TargetWindow target, InputBridgeOptions options) => IsValid;
 
-        public bool IsForegroundTarget(TargetWindow target) => IsValid && CanActivate;
+        public bool IsForegroundTarget(TargetWindow target) => IsValid && CanActivate && IsForeground;
 
         public Task<bool> TryActivateAsync(TargetWindow target, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             ActivateCount++;
+            if (LoseForegroundAfterActivate)
+            {
+                IsForeground = false;
+            }
+
             return Task.FromResult(IsValid && CanActivate);
         }
 

@@ -9,10 +9,33 @@ namespace NMTools.App.Services;
 public sealed class WpfClipboardService : IClipboardService
 {
     private readonly IDiagnosticLog? _log;
+    private readonly Action<string> _setText;
+    private readonly Func<string?> _getText;
+    private readonly Func<uint> _getSequenceNumber;
 
     public WpfClipboardService(IDiagnosticLog? log = null)
+        : this(log, setText: null, getText: null, sequenceNumber: null)
+    {
+    }
+
+    /// <summary>
+    /// 测试专用构造：允许注入文本写入/读取与序列号来源，复现剪贴板被占用、写入失败和校验失败，
+    /// 不需要占用真实系统剪贴板或读写用户内容。默认实现仍直接调用 WPF Clipboard。
+    /// </summary>
+    public WpfClipboardService(
+        IDiagnosticLog? log,
+        Action<string>? setText,
+        Func<string?>? getText,
+        Func<uint>? sequenceNumber = null)
     {
         _log = log;
+        _setText = setText
+            ?? (text => System.Windows.Clipboard.SetText(text, System.Windows.TextDataFormat.UnicodeText));
+        _getText = getText
+            ?? (() => System.Windows.Clipboard.ContainsText(System.Windows.TextDataFormat.UnicodeText)
+                ? System.Windows.Clipboard.GetText(System.Windows.TextDataFormat.UnicodeText)
+                : null);
+        _getSequenceNumber = sequenceNumber ?? ClipboardDiagnostics.GetSequenceNumber;
     }
 
     public async Task SetTextAsync(string text, CancellationToken cancellationToken = default)
@@ -25,11 +48,11 @@ public sealed class WpfClipboardService : IClipboardService
         Exception? lastException = null;
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            var sequenceBefore = ClipboardDiagnostics.GetSequenceNumber();
+            var sequenceBefore = _getSequenceNumber();
             try
             {
-                System.Windows.Clipboard.SetText(text, System.Windows.TextDataFormat.UnicodeText);
-                var sequenceAfter = ClipboardDiagnostics.GetSequenceNumber();
+                _setText(text);
+                var sequenceAfter = _getSequenceNumber();
                 if (attempt > 1)
                 {
                     // 记录"第几次重试才成功"和累计等待，这是判断竞争窗口有多长的直接证据。
@@ -52,7 +75,7 @@ public sealed class WpfClipboardService : IClipboardService
                     "clipboard.write.failed",
                     $"attempt={attempt}/{maxAttempts} waitedMs={waitedMilliseconds} nextDelayMs={delay} "
                     + $"textLength={text.Length} "
-                    + ClipboardDiagnostics.DescribeWriteAttempt(sequenceBefore, ClipboardDiagnostics.GetSequenceNumber(), exception));
+                    + ClipboardDiagnostics.DescribeWriteAttempt(sequenceBefore, _getSequenceNumber(), exception));
 
                 if (delay > 0)
                 {
@@ -80,9 +103,7 @@ public sealed class WpfClipboardService : IClipboardService
 
         try
         {
-            var actualText = System.Windows.Clipboard.ContainsText(System.Windows.TextDataFormat.UnicodeText)
-                ? System.Windows.Clipboard.GetText(System.Windows.TextDataFormat.UnicodeText)
-                : null;
+            var actualText = _getText();
             var matches = string.Equals(actualText, expectedText, StringComparison.Ordinal);
             if (!matches)
             {

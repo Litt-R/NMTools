@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using NMTools.App.Infrastructure;
+using NMTools.App.Interop;
 using NMTools.Core;
 
 namespace NMTools.App.Services;
@@ -37,14 +38,17 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
 
     private readonly ITargetWindowService _targetWindowService;
     private readonly IDiagnosticLog? _log;
+    private readonly IInputNativeOperations _native;
 
     public SendInputTextInjectionService(
         ITargetWindowService targetWindowService,
-        IDiagnosticLog? log = null)
+        IDiagnosticLog? log = null,
+        IInputNativeOperations? nativeOperations = null)
     {
         _targetWindowService = targetWindowService
             ?? throw new ArgumentNullException(nameof(targetWindowService));
         _log = log;
+        _native = nativeOperations ?? new NativeInputOperations();
     }
 
     public async Task PasteAsync(
@@ -63,7 +67,7 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
         await WaitForModifiersReleasedAsync(target, cancellationToken);
         EnsureForegroundTarget(target);
 
-        if (!NativeMethods.GetCursorPos(out var currentCursor))
+        if (!_native.GetCursorPosition(out var currentCursor))
         {
             throw new InvalidOperationException("无法读取当前鼠标位置。");
         }
@@ -123,7 +127,7 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
 
     private async Task SendCustomInputAsync(
         TargetWindow target,
-        NativeMethods.Point currentCursor,
+        ScreenPosition currentCursor,
         ScreenPosition cursorPosition,
         RemoteInput? input,
         CancellationToken cancellationToken)
@@ -195,7 +199,7 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
 
     private async Task SendMouseClickAsync(
         TargetWindow target,
-        NativeMethods.Point currentCursor,
+        ScreenPosition currentCursor,
         ScreenPosition cursorPosition,
         IReadOnlyList<ushort> modifierScanCodes,
         uint downFlag,
@@ -216,7 +220,7 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
             // 缩短鼠标停留在目标位置的时间窗口，避免修饰键间隔期间用户晃动鼠标导致点击偏移。
             EnsureForegroundTarget(target);
             var restoreCursor = currentCursor;
-            if (NativeMethods.GetCursorPos(out var latestCursor))
+            if (_native.GetCursorPosition(out var latestCursor))
             {
                 restoreCursor = latestCursor;
             }
@@ -224,7 +228,7 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
             var cursorMoved = restoreCursor.X != cursorPosition.X || restoreCursor.Y != cursorPosition.Y;
             try
             {
-                if (cursorMoved && !NativeMethods.SetCursorPos(cursorPosition.X, cursorPosition.Y))
+                if (cursorMoved && !_native.SetCursorPosition(cursorPosition))
                 {
                     throw new InvalidOperationException("无法恢复触发快捷键时的鼠标位置。");
                 }
@@ -236,7 +240,7 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
             {
                 if (cursorMoved)
                 {
-                    NativeMethods.SetCursorPos(restoreCursor.X, restoreCursor.Y);
+                    _native.SetCursorPosition(restoreCursor);
                 }
             }
         }
@@ -328,7 +332,7 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
         }
     }
 
-    private Task SendKeyboardAsync(
+    private async Task SendKeyboardAsync(
         TargetWindow target,
         ushort scanCode,
         bool keyUp,
@@ -340,43 +344,33 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
             EnsureForegroundTarget(target);
         }
 
-        return SendInputAsync(
-            new Input
-            {
-                Type = InputKeyboard,
-                Data = new InputData
-                {
-                    Keyboard = new KeyboardInput
-                    {
-                        ScanCode = scanCode,
-                        Flags = KeyEventScanCode
-                            | (keyUp ? KeyEventKeyUp : 0)
-                            | (extended ? KeyEventExtended : 0),
-                    },
-                },
-            },
-            cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_native.SendKeyboardInput(scanCode, keyUp, extended, out var errorCode))
+        {
+            LogSendInputFailure(errorCode);
+            throw new InvalidOperationException(
+                $"无法发送远程粘贴动作（SendInput 错误代码：{errorCode}）。");
+        }
+
+        // 事件已经发出后不再响应取消，确保后续 finally 一定有机会释放修饰键。
+        await Task.Delay(EventIntervalMilliseconds, CancellationToken.None);
     }
 
-    private Task SendMouseAsync(
+    private async Task SendMouseAsync(
         TargetWindow target,
         uint mouseFlags,
         CancellationToken cancellationToken)
     {
         EnsureForegroundTarget(target);
-        return SendInputAsync(
-            new Input
-            {
-                Type = InputMouse,
-                Data = new InputData
-                {
-                    Mouse = new MouseInput
-                    {
-                        Flags = mouseFlags,
-                    },
-                },
-            },
-            cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!_native.SendMouseInput(mouseFlags, out var errorCode))
+        {
+            LogSendInputFailure(errorCode);
+            throw new InvalidOperationException(
+                $"无法发送远程粘贴动作（SendInput 错误代码：{errorCode}）。");
+        }
+
+        await Task.Delay(EventIntervalMilliseconds, CancellationToken.None);
     }
 
     private void EnsureForegroundTarget(TargetWindow target)
@@ -392,7 +386,7 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
         CancellationToken cancellationToken)
     {
         var waited = 0;
-        while (AreAnyModifiersPhysicallyDown() && waited < ModifierReleaseMaxWaitMilliseconds)
+        while (AreAnyModifiersDown() && waited < ModifierReleaseMaxWaitMilliseconds)
         {
             await Task.Delay(ModifierReleasePollIntervalMilliseconds, cancellationToken);
             waited += ModifierReleasePollIntervalMilliseconds;
@@ -400,21 +394,21 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
 
         // 若超时仍有修饰键处于按下状态，主动发送 KeyUp 清理逻辑状态，避免污染后续按键。
         var forced = new List<string>(3);
-        if (IsKeyPhysicallyDown(VkControl))
+        if (IsKeyDown(VkControl))
         {
             forced.Add("ctrl");
             await SendKeyboardAsync(target, ScanCodeLeftControl, keyUp: true, CancellationToken.None);
             await SendKeyboardAsync(target, ScanCodeLeftControl, keyUp: true, CancellationToken.None, extended: true);
         }
 
-        if (IsKeyPhysicallyDown(VkMenu))
+        if (IsKeyDown(VkMenu))
         {
             forced.Add("alt");
             await SendKeyboardAsync(target, ScanCodeLeftAlt, keyUp: true, CancellationToken.None);
             await SendKeyboardAsync(target, ScanCodeLeftAlt, keyUp: true, CancellationToken.None, extended: true);
         }
 
-        if (IsKeyPhysicallyDown(VkShift))
+        if (IsKeyDown(VkShift))
         {
             forced.Add("shift");
             await SendKeyboardAsync(target, ScanCodeLeftShift, keyUp: true, CancellationToken.None);
@@ -432,38 +426,18 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
         }
     }
 
-    private static bool AreAnyModifiersPhysicallyDown()
+    private bool AreAnyModifiersDown()
     {
-        return IsKeyPhysicallyDown(VkControl)
-            || IsKeyPhysicallyDown(VkMenu)
-            || IsKeyPhysicallyDown(VkShift)
-            || IsKeyPhysicallyDown(VkLWin)
-            || IsKeyPhysicallyDown(VkRWin);
+        return IsKeyDown(VkControl)
+            || IsKeyDown(VkMenu)
+            || IsKeyDown(VkShift)
+            || IsKeyDown(VkLWin)
+            || IsKeyDown(VkRWin);
     }
 
-    private static bool IsKeyPhysicallyDown(int virtualKey)
+    private bool IsKeyDown(int virtualKey)
     {
-        return (NativeMethods.GetAsyncKeyState(virtualKey) & 0x8000) != 0;
-    }
-
-    private async Task SendInputAsync(Input input, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var sent = NativeMethods.SendInput(
-            inputCount: 1,
-            inputs: new[] { input },
-            inputSize: Marshal.SizeOf<Input>());
-        if (sent != 1)
-        {
-            var errorCode = Marshal.GetLastWin32Error();
-            LogSendInputFailure(errorCode);
-            throw new InvalidOperationException(
-                $"无法发送远程粘贴动作（SendInput 错误代码：{errorCode}）。");
-        }
-
-        // 事件已经发出后不再响应取消，确保后续 finally 一定有机会释放修饰键。
-        await Task.Delay(EventIntervalMilliseconds, CancellationToken.None);
+        return _native.IsKeyDown(virtualKey);
     }
 
     /// <summary>
@@ -498,6 +472,76 @@ public sealed class SendInputTextInjectionService : ITextInjectionService
         catch
         {
             return false;
+        }
+    }
+
+    private sealed class NativeInputOperations : IInputNativeOperations
+    {
+        public bool IsKeyDown(int virtualKey)
+        {
+            return (NativeMethods.GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+        }
+
+        public bool GetCursorPosition(out ScreenPosition position)
+        {
+            if (NativeMethods.GetCursorPos(out var point))
+            {
+                position = new ScreenPosition(point.X, point.Y);
+                return true;
+            }
+
+            position = default;
+            return false;
+        }
+
+        public bool SetCursorPosition(ScreenPosition position)
+        {
+            return NativeMethods.SetCursorPos(position.X, position.Y);
+        }
+
+        public bool SendKeyboardInput(ushort scanCode, bool keyUp, bool extended, out int errorCode)
+        {
+            var input = new Input
+            {
+                Type = InputKeyboard,
+                Data = new InputData
+                {
+                    Keyboard = new KeyboardInput
+                    {
+                        ScanCode = scanCode,
+                        Flags = KeyEventScanCode
+                            | (keyUp ? KeyEventKeyUp : 0)
+                            | (extended ? KeyEventExtended : 0),
+                    },
+                },
+            };
+            return Send(input, out errorCode);
+        }
+
+        public bool SendMouseInput(uint mouseFlags, out int errorCode)
+        {
+            var input = new Input
+            {
+                Type = InputMouse,
+                Data = new InputData
+                {
+                    Mouse = new MouseInput
+                    {
+                        Flags = mouseFlags,
+                    },
+                },
+            };
+            return Send(input, out errorCode);
+        }
+
+        private static bool Send(Input input, out int errorCode)
+        {
+            var sent = NativeMethods.SendInput(
+                inputCount: 1,
+                inputs: new[] { input },
+                inputSize: Marshal.SizeOf<Input>());
+            errorCode = sent == 1 ? 0 : Marshal.GetLastWin32Error();
+            return sent == 1;
         }
     }
 

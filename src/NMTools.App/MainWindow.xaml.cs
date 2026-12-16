@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     private bool _allowClose;
     private bool _resourcesDisposed;
     private long _lastSubmitTimestamp;
+    private int _showSequence;
     private readonly object _windowSettingsSaveLock = new();
     private Task _pendingWindowSettingsSave = Task.CompletedTask;
 
@@ -68,8 +69,14 @@ public partial class MainWindow : Window
         Loaded += OnLoaded;
     }
 
-    public void ShowFromTray()
+    public void ShowFromTray(string trigger = "tray")
     {
+        var showSequence = Interlocked.Increment(ref _showSequence);
+        var showStopwatch = Stopwatch.StartNew();
+        _log?.Info(
+            "ui.window.show.start",
+            $"seq={showSequence} trigger={trigger} visible={IsVisible} state={WindowState}");
+
         ShowInTaskbar = true;
         ShowActivated = true;
         if (!IsVisible)
@@ -96,6 +103,33 @@ public partial class MainWindow : Window
         }
 
         Activate();
+
+        // 之前点击关闭按钮隐藏窗口时，WPF 可能没收到 MouseLeave，重新显示后
+        // 关闭按钮会一直保留红色悬停外观；同时清理可能残留的鼠标捕获。
+        ResetStalePointerState();
+        _log?.Info(
+            "ui.window.show.end",
+            $"seq={showSequence} elapsedMs={showStopwatch.ElapsedMilliseconds} state={WindowState}");
+
+        // 若显示之后 UI 线程被渲染或其他工作卡住，这条 ApplicationIdle 回调的时间差能直接反映出来。
+        Dispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+            new Action(() => _log?.Info(
+                "ui.window.idleReached",
+                $"seq={showSequence} elapsedMs={showStopwatch.ElapsedMilliseconds}")));
+    }
+
+    private static void ResetStalePointerState()
+    {
+        try
+        {
+            System.Windows.Input.Mouse.Capture(null);
+            System.Windows.Input.Mouse.Synchronize();
+        }
+        catch
+        {
+            // 指针状态清理只影响悬停外观，失败不能影响窗口显示。
+        }
     }
 
     public void PrepareHidden()
@@ -127,10 +161,12 @@ public partial class MainWindow : Window
         {
             // UI 自动化模式不注入更新服务：设置窗口里的「检查更新」按钮会被禁用，
             // 测试不会发起真实网络请求，也不会因为 GitHub 速率限制而随机失败。
+            var createStopwatch = Stopwatch.StartNew();
             var settingsWindow = new SettingsWindow(
                 _options,
                 IsUiAutomation ? null : _updateService,
                 _log);
+            _log?.Info("ui.settings.created", $"elapsedMs={createStopwatch.ElapsedMilliseconds}");
             // 启动时主窗口保持隐藏，隐藏窗口不能作为 WPF 对话框 Owner。
             // 设置入口来自托盘，因此主窗口隐藏时让设置窗口独立显示。
             if (IsVisible)
@@ -148,6 +184,7 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
+            _log?.Error("ui.settings.openFailed", "could not open settings window", exception);
             System.Windows.MessageBox.Show(
                 $"无法打开设置窗口：{exception.Message}",
                 "NMTools - 设置失败",
@@ -290,8 +327,7 @@ public partial class MainWindow : Window
         if (!_allowClose)
         {
             e.Cancel = true;
-            Hide();
-            QueueWindowSettingsSave();
+            HideToTray("windowClosing");
             return;
         }
 
@@ -469,6 +505,22 @@ public partial class MainWindow : Window
 
     private void OnCloseButtonClick(object sender, RoutedEventArgs e)
     {
+        HideToTray("closeButton");
+    }
+
+    private void HideToTray(string reason)
+    {
+        _log?.Info("ui.window.hide", $"reason={reason}");
+        try
+        {
+            // 在窗口隐藏前主动释放鼠标捕获，避免点击关闭按钮后捕获状态残留在按钮上。
+            System.Windows.Input.Mouse.Capture(null);
+        }
+        catch
+        {
+            // 释放捕获失败不能阻止窗口隐藏。
+        }
+
         Hide();
         QueueWindowSettingsSave();
     }
@@ -498,13 +550,13 @@ public partial class MainWindow : Window
 
     private void OnOpenSettingsClick(object sender, RoutedEventArgs e)
     {
+        _log?.Info("ui.settings.clicked", $"windowVisible={IsVisible}");
         ShowSettings();
     }
 
     private void OnMinimizeToTrayClick(object sender, RoutedEventArgs e)
     {
-        Hide();
-        QueueWindowSettingsSave();
+        HideToTray("minimizeButton");
     }
 
     private void UpdateShortcutDescription()
@@ -605,82 +657,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            // 输入气泡不能以主窗口为 Owner：主窗口可见时，WPF 激活 Owner
-            // 会把主窗口一并带到前台。气泡使用独立的 Topmost 窗口即可。
-            var inputWindow = new InputWindow(
-                target.BubbleAnchorPosition,
-                _options.PasteBindings,
-                _options.MaxInputLength,
-                _unsentDraftText,
-                _options.EnableVisualEffects)
-            {
-                ShowActivated = true,
-            };
-
-            _activeInputWindow = inputWindow;
-            bool? result;
-            var bubbleStopwatch = Stopwatch.StartNew();
-            try
-            {
-                result = inputWindow.ShowDialog();
-            }
-            finally
-            {
-                _activeInputWindow = null;
-            }
-
-            // 气泡打开时长和距上一次提交的间隔，用于验证"闲置一段时间后首次提交更容易没粘上"。
-            _log?.Info(
-                "bridge.bubble.closed",
-                $"submitted={result == true} openMs={bubbleStopwatch.ElapsedMilliseconds} "
-                + $"sinceLastSubmitMs={DescribeSinceLastSubmit()}");
-
-            if (result != true || string.IsNullOrEmpty(inputWindow.EnteredText))
-            {
-                // 用户按 Esc 取消时，若输入框已有文字则暂存于内存，下次唤起气泡自动恢复；
-                // 若用户已把输入框清空再按 Esc，则同步清空暂存草稿。
-                _unsentDraftText = string.IsNullOrEmpty(inputWindow.EnteredText)
-                    ? null
-                    : inputWindow.EnteredText;
-                return;
-            }
-
-            _unsentDraftText = null;
-            var submittedText = inputWindow.EnteredText;
-            var selectedAction = inputWindow.SelectedPasteAction ?? PasteShortcutAction.Enter;
-            _lastSubmittedTarget = target;
-            _lastSubmittedText = submittedText;
-            _lastSubmittedPasteAction = selectedAction;
-            _lastSubmitTimestamp = Stopwatch.GetTimestamp();
-
-            // 新的提交会重新走完整流程，重试计数和长等待都从头开始。
-            _retryAttempt = 0;
-            _lastRetryTimestamp = 0;
-
-            Interlocked.Exchange(ref _retryQueued, 0);
-            var toast = ShowStatusToast(target.BubbleAnchorPosition, "正在同步剪贴板并粘贴…");
-            try
-            {
-                var coordinator = new InputBridgeCoordinator(
-                    _targetWindowService,
-                    _clipboardService,
-                    _textInjectionService,
-                    _options,
-                    () => submittedText,
-                    selectedAction,
-                    _log);
-                coordinator.OperationFailed += (_, msg) => failureMessage = msg;
-                await coordinator.RunAsync(target);
-
-                while (Interlocked.Exchange(ref _retryQueued, 0) != 0)
-                {
-                    failureMessage = await ExecuteRetryCoreAsync();
-                }
-            }
-            finally
-            {
-                toast?.DismissSafely();
-            }
+            failureMessage = await RunBubbleSubmitFlowAsync(target, _unsentDraftText);
         }
         catch (Exception exception)
         {
@@ -695,6 +672,95 @@ public partial class MainWindow : Window
         {
             OnOperationFailed(this, failureMessage);
         }
+    }
+
+    /// <summary>
+    /// 显示输入气泡并在用户提交后执行完整提交；调用方必须已持有 _inputFlowActive。
+    /// </summary>
+    private async Task<string?> RunBubbleSubmitFlowAsync(
+        TargetWindow target,
+        string? initialText)
+    {
+        string? failureMessage = null;
+
+        // 输入气泡不能以主窗口为 Owner：主窗口可见时，WPF 激活 Owner
+        // 会把主窗口一并带到前台。气泡使用独立的 Topmost 窗口即可。
+        var inputWindow = new InputWindow(
+            target.BubbleAnchorPosition,
+            _options.PasteBindings,
+            _options.MaxInputLength,
+            initialText,
+            _options.EnableVisualEffects)
+        {
+            ShowActivated = true,
+        };
+
+        _activeInputWindow = inputWindow;
+        bool? result;
+        var bubbleStopwatch = Stopwatch.StartNew();
+        try
+        {
+            result = inputWindow.ShowDialog();
+        }
+        finally
+        {
+            _activeInputWindow = null;
+        }
+
+        // 气泡打开时长和距上一次提交的间隔，用于验证"闲置一段时间后首次提交更容易没粘上"。
+        _log?.Info(
+            "bridge.bubble.closed",
+            $"submitted={result == true} openMs={bubbleStopwatch.ElapsedMilliseconds} "
+            + $"sinceLastSubmitMs={DescribeSinceLastSubmit()}");
+
+        if (result != true || string.IsNullOrEmpty(inputWindow.EnteredText))
+        {
+            // 用户按 Esc 取消时，若输入框已有文字则暂存于内存，下次唤起气泡自动恢复；
+            // 若用户已把输入框清空再按 Esc，则同步清空暂存草稿。
+            _unsentDraftText = string.IsNullOrEmpty(inputWindow.EnteredText)
+                ? null
+                : inputWindow.EnteredText;
+            return null;
+        }
+
+        _unsentDraftText = null;
+        var submittedText = inputWindow.EnteredText;
+        var selectedAction = inputWindow.SelectedPasteAction ?? PasteShortcutAction.Enter;
+        _lastSubmittedTarget = target;
+        _lastSubmittedText = submittedText;
+        _lastSubmittedPasteAction = selectedAction;
+        _lastSubmitTimestamp = Stopwatch.GetTimestamp();
+
+        // 新的提交会重新走完整流程，重试计数和长等待都从头开始。
+        _retryAttempt = 0;
+        _lastRetryTimestamp = 0;
+
+        Interlocked.Exchange(ref _retryQueued, 0);
+        var toast = ShowStatusToast(target.BubbleAnchorPosition, "正在同步剪贴板并粘贴…");
+        try
+        {
+            var coordinator = new InputBridgeCoordinator(
+                _targetWindowService,
+                _clipboardService,
+                _textInjectionService,
+                _options,
+                () => submittedText,
+                selectedAction,
+                _log);
+            coordinator.OperationFailed += (_, msg) => failureMessage = msg;
+            await coordinator.RunAsync(target);
+
+            while (Interlocked.Exchange(ref _retryQueued, 0) != 0)
+            {
+                failureMessage = await ExecuteRetryCoreAsync();
+            }
+        }
+        finally
+        {
+            toast?.DismissSafely();
+        }
+
+        return failureMessage;
     }
 
     private async void OnRetryHotkeyPressed(object? sender, EventArgs e)
@@ -742,6 +808,13 @@ public partial class MainWindow : Window
         }
     }
 
+    private TimeSpan GetElapsedSinceLastRetry()
+    {
+        return _lastRetryTimestamp == 0
+            ? TimeSpan.MaxValue
+            : Stopwatch.GetElapsedTime(_lastRetryTimestamp);
+    }
+
     private string DescribeSinceLastSubmit()
     {
         return _lastSubmitTimestamp == 0
@@ -751,10 +824,15 @@ public partial class MainWindow : Window
 
     private async Task<string?> ExecuteRetryCoreAsync()
     {
+        var sinceLastRetry = GetElapsedSinceLastRetry();
+        var shouldRefreshFocus = RetryEscalationPolicy.ShouldRefreshTargetFocus(
+            _retryAttempt,
+            sinceLastRetry);
+
         // 距上一次重试已经很久时，上一次同步早已结束；重新从第一次重试的短等待开始，
         // 避免用户隔几分钟后按一次却要等满上限。
         if (_lastRetryTimestamp != 0
-            && Stopwatch.GetElapsedTime(_lastRetryTimestamp) >= TimeSpan.FromSeconds(60))
+            && sinceLastRetry >= RetryEscalationPolicy.RetryResetWindow)
         {
             _retryAttempt = 0;
         }
@@ -770,16 +848,22 @@ public partial class MainWindow : Window
             + $"lastTextLength={_lastSubmittedText?.Length ?? 0}");
 
         var target = _lastSubmittedTarget;
-        if (target is null || !_targetWindowService.IsValidTarget(target, _options))
+        var current = _targetWindowService.CaptureForegroundWindow();
+        if (current is not null && _targetWindowService.IsValidTarget(current, _options))
         {
-            var current = _targetWindowService.CaptureForegroundWindow();
-            if (current is null || !_targetWindowService.IsValidTarget(current, _options))
-            {
-                ShowTransientHintToast("当前不在 NoMachine 窗口内");
-                return null;
-            }
-
+            // 重试时前台仍是 NoMachine：刷新目标快照，让鼠标位置等字段跟随当前状态，
+            // 而不是沿用很久以前提交时的旧坐标。
             target = current;
+        }
+        else if (target is null || !_targetWindowService.IsValidTarget(target, _options))
+        {
+            ShowTransientHintToast("当前不在 NoMachine 窗口内");
+            return null;
+        }
+
+        if (shouldRefreshFocus)
+        {
+            await RefreshTargetFocusAsync(target);
         }
 
         // 如果上次在这回运行中提交过文字，完整复刻上一次提交的全流程（重新激活聚焦、重写剪贴板并等待同步、按上次槽位动作发送）；
@@ -818,6 +902,70 @@ public partial class MainWindow : Window
         }
 
         return failureMessage;
+    }
+
+    /// <summary>
+    /// 用 1x1 全透明、无任务栏图标的临时窗口短暂取得前台再关闭，然后重新激活目标窗口。
+    /// 目的是让 NoMachine 经历一次失焦/重新聚焦，唤醒卡住的剪贴板同步；
+    /// 用户看不到任何窗口或界面变化。失败不影响后续重试流程。
+    /// </summary>
+    private async Task RefreshTargetFocusAsync(TargetWindow target)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        var activated = false;
+        try
+        {
+            var bounce = new Window
+            {
+                Width = 1,
+                Height = 1,
+                Left = SystemParameters.VirtualScreenLeft,
+                Top = SystemParameters.VirtualScreenTop,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = System.Windows.Media.Brushes.Transparent,
+                Opacity = 0,
+                ShowInTaskbar = false,
+                ShowActivated = true,
+                Topmost = true,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Focusable = false,
+            };
+
+            try
+            {
+                bounce.Show();
+                bounce.Activate();
+                var handle = new WindowInteropHelper(bounce).Handle;
+                activated = handle != IntPtr.Zero && NativeMethods.GetForegroundWindow() == handle;
+                await Task.Delay(70);
+            }
+            finally
+            {
+                bounce.Close();
+            }
+        }
+        catch (Exception exception)
+        {
+            _log?.Warn(
+                "bridge.retry.focusRefreshFailed",
+                $"error={exception.GetType().Name} hr=0x{exception.HResult:X8}");
+        }
+
+        var restored = false;
+        try
+        {
+            restored = await _targetWindowService.TryActivateAsync(target);
+        }
+        catch
+        {
+            // 恢复前台失败会由随后的桥接流程再次校验并处理。
+        }
+
+        _log?.Info(
+            "bridge.retry.focusRefresh",
+            $"activated={activated} restored={restored} elapsedMs={stopwatch.ElapsedMilliseconds}");
     }
 
     private StatusToastWindow? ShowStatusToast(
@@ -1014,5 +1162,8 @@ public partial class MainWindow : Window
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
     }
 }

@@ -12,6 +12,7 @@ public partial class App : System.Windows.Application
     private TrayIconService? _trayIconService;
     private MainWindow? _mainWindow;
     private DiagnosticLog? _diagnosticLog;
+    private UiStallWatchdog? _uiStallWatchdog;
     private string? _exitReason;
 
     internal IDiagnosticLog? Logger => _diagnosticLog;
@@ -90,6 +91,12 @@ public partial class App : System.Windows.Application
         }
 
         _mainWindow = new MainWindow(_diagnosticLog);
+        if (!IsUiAutomationMode)
+        {
+            _uiStallWatchdog = new UiStallWatchdog(_diagnosticLog);
+            _uiStallWatchdog.Start();
+        }
+
         if (_trayIconService is not null)
         {
             _trayIconService.UpdateToolTip(_mainWindow.CurrentOptions);
@@ -192,6 +199,8 @@ public partial class App : System.Windows.Application
             _singleInstanceService.ShowMainWindowRequested -= OnShowMainWindowRequested;
         }
 
+        _uiStallWatchdog?.Dispose();
+        _uiStallWatchdog = null;
         _mainWindow?.DisposeResources();
         _trayIconService?.Dispose();
         _singleInstanceService?.Dispose();
@@ -204,7 +213,7 @@ public partial class App : System.Windows.Application
 
     private void OnShowMainWindowRequested(object? sender, EventArgs e)
     {
-        Dispatcher.BeginInvoke(new Action(() => _mainWindow?.ShowFromTray()));
+        Dispatcher.BeginInvoke(new Action(() => _mainWindow?.ShowFromTray("secondInstance")));
     }
 
     private void OnDispatcherUnhandledException(
@@ -243,7 +252,7 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        _mainWindow.ShowFromTray();
+        _mainWindow.ShowFromTray("tray");
     }
 
     private void OnRequestSettings()

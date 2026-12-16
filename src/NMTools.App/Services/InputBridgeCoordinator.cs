@@ -226,6 +226,7 @@ public sealed class InputBridgeCoordinator
             return;
         }
 
+        var alreadyForeground = _targetWindowService.IsForegroundTarget(target);
         var activationStopwatch = Stopwatch.StartNew();
         if (!await _targetWindowService.TryActivateAsync(target, cancellationToken))
         {
@@ -236,7 +237,9 @@ public sealed class InputBridgeCoordinator
             return;
         }
 
-        _log?.Info("bridge.run.activated", $"elapsedMs={activationStopwatch.ElapsedMilliseconds}");
+        _log?.Info(
+            "bridge.run.activated",
+            $"elapsedMs={activationStopwatch.ElapsedMilliseconds} alreadyForeground={alreadyForeground}");
 
         await Task.Delay(_options.PasteDelay, cancellationToken);
         if (!_targetWindowService.IsForegroundTarget(target))
