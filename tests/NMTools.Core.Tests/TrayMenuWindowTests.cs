@@ -78,6 +78,7 @@ public sealed class TrayMenuWindowTests
             () => { },
             () => { },
             () => { },
+            () => { },
             () => { });
     }
 

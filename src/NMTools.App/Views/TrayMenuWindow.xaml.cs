@@ -10,6 +10,7 @@ public partial class TrayMenuWindow : Window
     private readonly Action _openAction;
     private readonly Action _settingsAction;
     private readonly Action _logsAction;
+    private readonly Action _exportDiagnosticsAction;
     private readonly Action _exitAction;
     private bool _isClosing;
 
@@ -18,11 +19,14 @@ public partial class TrayMenuWindow : Window
         Action openAction,
         Action settingsAction,
         Action logsAction,
+        Action exportDiagnosticsAction,
         Action exitAction)
     {
         _openAction = openAction ?? throw new ArgumentNullException(nameof(openAction));
         _settingsAction = settingsAction ?? throw new ArgumentNullException(nameof(settingsAction));
         _logsAction = logsAction ?? throw new ArgumentNullException(nameof(logsAction));
+        _exportDiagnosticsAction = exportDiagnosticsAction
+            ?? throw new ArgumentNullException(nameof(exportDiagnosticsAction));
         _exitAction = exitAction ?? throw new ArgumentNullException(nameof(exitAction));
 
         InitializeComponent();
@@ -90,6 +94,11 @@ public partial class TrayMenuWindow : Window
     private void OnOpenLogsClick(object sender, RoutedEventArgs e)
     {
         RunMenuAction(_logsAction);
+    }
+
+    private void OnExportDiagnosticsClick(object sender, RoutedEventArgs e)
+    {
+        RunMenuAction(_exportDiagnosticsAction);
     }
 
     private void OnExitClick(object sender, RoutedEventArgs e)

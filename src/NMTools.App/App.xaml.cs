@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using NMTools.App.Infrastructure;
 using NMTools.App.Services;
+using NMTools.Core;
 using NMTools.Core.Updates;
 
 namespace NMTools.App;
@@ -14,6 +15,7 @@ public partial class App : System.Windows.Application
     private DiagnosticLog? _diagnosticLog;
     private UiStallWatchdog? _uiStallWatchdog;
     private string? _exitReason;
+    private int _lastErrorWritten;
 
     internal IDiagnosticLog? Logger => _diagnosticLog;
 
@@ -40,6 +42,13 @@ public partial class App : System.Windows.Application
             "app.start",
             $"version={typeof(App).Assembly.GetName().Version} session={System.Diagnostics.Process.GetCurrentProcess().SessionId} "
             + $"os={Environment.OSVersion.VersionString} is64BitProcess={Environment.Is64BitProcess}");
+        if (_diagnosticLog?.IsDebugEnabled == true)
+        {
+            _diagnosticLog.Debug("log.level", "debug logging enabled");
+        }
+
+        AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
 
         if (!IsUiAutomationMode)
         {
@@ -68,6 +77,7 @@ public partial class App : System.Windows.Application
                 OnRequestShow,
                 OnRequestSettings,
                 OnRequestOpenLogs,
+                OnRequestExportDiagnostics,
                 OnRequestExit);
         }
 
@@ -194,6 +204,8 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        AppDomain.CurrentDomain.UnhandledException -= OnAppDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
         if (_singleInstanceService is not null)
         {
             _singleInstanceService.ShowMainWindowRequested -= OnShowMainWindowRequested;
@@ -221,28 +233,100 @@ public partial class App : System.Windows.Application
         System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
     {
         // 托盘菜单和设置入口不得因 UI 异常直接结束进程；记录最小诊断信息并提示用户。
-        _diagnosticLog?.Error("ui.unhandledException", "dispatcher unhandled exception", e.Exception);
+        ReportUnhandledException(
+            "ui.unhandledException",
+            "dispatcher unhandled exception",
+            e.Exception,
+            source: "dispatcher");
         try
         {
-            var diagnosticDirectory = Path.Combine(AppContext.BaseDirectory, "data");
-            Directory.CreateDirectory(diagnosticDirectory);
-            var diagnosticPath = Path.Combine(diagnosticDirectory, "last-error.txt");
-            Directory.CreateDirectory(Path.GetDirectoryName(diagnosticPath)!);
-            File.WriteAllText(
-                diagnosticPath,
-                $"{DateTimeOffset.Now:O}\n{e.Exception}\n");
+            System.Windows.MessageBox.Show(
+                $"NMTools 遇到界面错误：{e.Exception.Message}",
+                "NMTools - 界面错误",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
         }
         catch
         {
-            // 诊断写入失败不应掩盖原始 UI 异常。
+            // 异常提示失败也不能让异常处理器再次抛出。
         }
 
-        System.Windows.MessageBox.Show(
-            $"NMTools 遇到界面错误：{e.Exception.Message}",
-            "NMTools - 界面错误",
-            MessageBoxButton.OK,
-            MessageBoxImage.Warning);
         e.Handled = true;
+    }
+
+    private void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        try
+        {
+            var exception = e.ExceptionObject as Exception;
+            var typeName = e.ExceptionObject?.GetType().Name ?? "unknown";
+            ReportUnhandledException(
+                "appdomain.unhandledException",
+                $"isTerminating={e.IsTerminating} thread={Environment.CurrentManagedThreadId} type={typeName}",
+                exception,
+                source: "appDomain",
+                rawExceptionObject: e.ExceptionObject);
+        }
+        catch
+        {
+            // 进程正在终止，异常处理器本身不得再抛出。
+        }
+    }
+
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        try
+        {
+            ReportUnhandledException(
+                "task.unobservedException",
+                $"thread={Environment.CurrentManagedThreadId} type={e.Exception.GetType().Name}",
+                e.Exception,
+                source: "unobservedTask");
+        }
+        catch
+        {
+            // 记录失败不能升级成新的异常。
+        }
+        finally
+        {
+            try
+            {
+                // 已记录即视为已观察，避免同一异常被反复上报。
+                e.SetObserved();
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private void ReportUnhandledException(
+        string eventName,
+        string message,
+        Exception? exception,
+        string source,
+        object? rawExceptionObject = null)
+    {
+        try
+        {
+            _diagnosticLog?.Error(eventName, message, exception);
+        }
+        catch
+        {
+        }
+
+        // last-error.txt 只保留本进程第一条未处理异常，避免重复异常反复覆盖和刷盘。
+        try
+        {
+            if (Interlocked.Exchange(ref _lastErrorWritten, 1) == 0)
+            {
+                var dataDirectory = Path.Combine(AppContext.BaseDirectory, "data");
+                LastErrorReport.TryWrite(dataDirectory, source, exception, rawExceptionObject);
+            }
+        }
+        catch
+        {
+        }
     }
 
     private void OnRequestShow()
@@ -283,6 +367,56 @@ public partial class App : System.Windows.Application
             System.Windows.MessageBox.Show(
                 $"无法打开日志文件夹：{directory}\n{exception.Message}",
                 "NMTools - 打开日志失败",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
+
+    private void OnRequestExportDiagnostics()
+    {
+        try
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "导出诊断信息",
+                Filter = "ZIP 压缩包 (*.zip)|*.zip",
+                DefaultExt = ".zip",
+                AddExtension = true,
+                OverwritePrompt = true,
+                FileName = $"NMTools-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.zip",
+            };
+            if (dialog.ShowDialog() != true)
+            {
+                _diagnosticLog?.Info("diagnostics.export.canceled", "user canceled export");
+                return;
+            }
+
+            var options = _mainWindow?.CurrentOptions
+                ?? new InputBridgeOptions { UpdateChannel = UpdateChannelReader.Read() };
+            var result = DiagnosticPackageBuilder.Build(new DiagnosticPackageRequest(
+                DiagnosticLog.ResolveLogDirectory(),
+                Path.Combine(AppContext.BaseDirectory, "data"),
+                dialog.FileName,
+                NMTools.App.MainWindow.AssemblyVersion,
+                options));
+            _diagnosticLog?.Info(
+                "diagnostics.exported",
+                $"files={result.Entries.Count} bytes={result.SizeBytes}");
+            System.Windows.MessageBox.Show(
+                $"诊断信息已导出到：\n{result.OutputPath}\n\n"
+                + "压缩包只包含最近的诊断日志和设置摘要，不包含输入正文、剪贴板内容或窗口标题。",
+                "NMTools - 导出诊断信息",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception exception)
+        {
+            _diagnosticLog?.Error(
+                "diagnostics.exportFailed",
+                $"ex={exception.GetType().Name} hr=0x{exception.HResult:X8}");
+            System.Windows.MessageBox.Show(
+                $"无法导出诊断信息：{exception.Message}",
+                "NMTools - 导出失败",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }

@@ -37,6 +37,8 @@ public static class PortableLayout
 
     public const string LogsDirectoryName = "logs";
 
+    public const string UpdaterLogFileName = "NMTools-updater.log";
+
     public const string RuntimeDirectoryName = ".runtime";
 
     /// <summary>

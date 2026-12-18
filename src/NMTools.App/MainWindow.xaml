@@ -89,7 +89,8 @@
                                 <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="#15803D" Text="运行中" />
                             </StackPanel>
                         </Border>
-                        <Button AutomationProperties.AutomationId="MainWindowCloseButton"
+                        <Button x:Name="CloseButton"
+                                AutomationProperties.AutomationId="MainWindowCloseButton"
                                 Focusable="False"
                                 IsTabStop="False"
                                 Margin="8,0,0,0"

@@ -10,6 +10,14 @@ public interface IDiagnosticLog
 
     void Info(string eventName, string message);
 
+    /// <summary>
+    /// 仅在开启 Debug 日志（环境变量 NMTOOLS_LOG_LEVEL=debug）时落盘。
+    /// 默认实现为空操作，兼容测试里的轻量日志替身。
+    /// </summary>
+    void Debug(string eventName, string message)
+    {
+    }
+
     void Warn(string eventName, string message);
 
     void Error(string eventName, string message, Exception? exception = null);

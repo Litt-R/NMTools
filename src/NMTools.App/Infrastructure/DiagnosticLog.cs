@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.IO;
 using System.Text;
+using NMTools.Core.Updates;
 
 namespace NMTools.App.Infrastructure;
 
@@ -14,6 +15,9 @@ namespace NMTools.App.Infrastructure;
 /// </summary>
 public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
 {
+    public const string DebugLevelEnvironmentVariable = "NMTOOLS_LOG_LEVEL";
+    public const long DefaultMaxDailyBytes = 2L * 1024 * 1024;
+
     private const string LogFilePrefix = "NMTools-";
     private const string LogFileExtension = ".log";
     private const int MaxQueuedEntries = 2048;
@@ -21,11 +25,13 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
     private const int DefaultMaxRetainedDays = 14;
     private static readonly TimeSpan FlushTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan DisposeTimeout = TimeSpan.FromSeconds(3);
+    private static readonly Encoding LogEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     private readonly string _directory;
     private readonly bool _ownsDirectory;
     private readonly long _maxTotalBytes;
     private readonly int _maxRetainedDays;
+    private readonly long _maxDailyBytes;
     private readonly BlockingCollection<string> _queue =
         new(new ConcurrentQueue<string>(), MaxQueuedEntries);
     private readonly Thread _writerThread;
@@ -33,6 +39,9 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
     private readonly object _lifecycleLock = new();
     private StreamWriter? _writer;
     private DateOnly _writerDate;
+    private long _writtenBytesToday;
+    private bool _dailyLimitReached;
+    private bool _truncationLoggedForDay;
     private volatile bool _disposed;
     private long _droppedEntries;
 
@@ -41,7 +50,9 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
         bool enabled = true,
         long maxTotalBytes = DefaultMaxTotalBytes,
         int maxRetainedDays = DefaultMaxRetainedDays,
-        bool? ownsDirectory = null)
+        bool? ownsDirectory = null,
+        bool? debugEnabled = null,
+        long maxDailyBytes = DefaultMaxDailyBytes)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         _directory = directory;
@@ -49,6 +60,9 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
         _ownsDirectory = ownsDirectory ?? IsOwnedByApp(directory);
         _maxTotalBytes = maxTotalBytes;
         _maxRetainedDays = maxRetainedDays;
+        _maxDailyBytes = Math.Max(1, maxDailyBytes);
+        _debugEnabled = debugEnabled
+            ?? IsDebugLevelEnabled(Environment.GetEnvironmentVariable(DebugLevelEnvironmentVariable));
         IsEnabled = enabled;
 
         _writerThread = new Thread(WriteLoop)
@@ -60,6 +74,20 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
     }
 
     public bool IsEnabled { get; }
+
+    public bool IsDebugEnabled => _debugEnabled;
+
+    private readonly bool _debugEnabled;
+
+    /// <summary>
+    /// 判断 NMTOOLS_LOG_LEVEL 是否开启 Debug 级日志。只有 debug/trace 生效，其余一律关闭。
+    /// </summary>
+    public static bool IsDebugLevelEnabled(string? value)
+    {
+        var normalized = value?.Trim();
+        return string.Equals(normalized, "debug", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalized, "trace", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static bool IsOwnedByApp(string directory)
     {
@@ -88,6 +116,16 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
     public void Info(string eventName, string message)
     {
         Enqueue("INFO", eventName, message, exception: null);
+    }
+
+    public void Debug(string eventName, string message)
+    {
+        if (!_debugEnabled)
+        {
+            return;
+        }
+
+        Enqueue("DEBUG", eventName, message, exception: null);
     }
 
     public void Warn(string eventName, string message)
@@ -161,6 +199,17 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
             return;
         }
 
+        var line = BuildLine(level, eventName, message, exception);
+
+        // 队列满时丢弃并计数：宁可少记日志，也不能阻塞热路径或拖慢输入。
+        if (!_queue.TryAdd(line))
+        {
+            Interlocked.Increment(ref _droppedEntries);
+        }
+    }
+
+    private static string BuildLine(string level, string eventName, string? message, Exception? exception)
+    {
         if (string.IsNullOrWhiteSpace(eventName))
         {
             eventName = "unknown";
@@ -196,13 +245,7 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
             }
         }
 
-        var line = builder.ToString();
-
-        // 队列满时丢弃并计数：宁可少记日志，也不能阻塞热路径或拖慢输入。
-        if (!_queue.TryAdd(line))
-        {
-            Interlocked.Increment(ref _droppedEntries);
-        }
+        return builder.ToString();
     }
 
     /// <summary>
@@ -240,7 +283,26 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
                         continue;
                     }
 
+                    if (_dailyLimitReached)
+                    {
+                        continue;
+                    }
+
+                    var lineBytes = LogEncoding.GetByteCount(line) + LogEncoding.GetByteCount(Environment.NewLine);
+                    if (_writtenBytesToday > 0 && _writtenBytesToday + lineBytes > _maxDailyBytes)
+                    {
+                        MarkDailyLimitReached();
+                        continue;
+                    }
+
+                    if (_writtenBytesToday == 0 && lineBytes > _maxDailyBytes)
+                    {
+                        MarkDailyLimitReached();
+                        continue;
+                    }
+
                     _writer.WriteLine(line);
+                    _writtenBytesToday += lineBytes;
                 }
                 catch
                 {
@@ -266,7 +328,14 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
             return;
         }
 
+        var isNewDay = _writerDate != today;
         CloseWriter();
+        if (isNewDay)
+        {
+            _writtenBytesToday = 0;
+            _dailyLimitReached = false;
+            _truncationLoggedForDay = false;
+        }
 
         Directory.CreateDirectory(_directory);
         var path = Path.Combine(
@@ -279,7 +348,8 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
             FileMode.Append,
             FileAccess.Write,
             FileShare.ReadWrite | FileShare.Delete);
-        _writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
+        _writtenBytesToday = stream.Length;
+        _writer = new StreamWriter(stream, LogEncoding)
         {
             AutoFlush = true,
         };
@@ -289,6 +359,31 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
         if (_ownsDirectory)
         {
             TryCleanupOldLogs(today);
+        }
+    }
+
+    private void MarkDailyLimitReached()
+    {
+        _dailyLimitReached = true;
+        if (_truncationLoggedForDay)
+        {
+            return;
+        }
+
+        _truncationLoggedForDay = true;
+        try
+        {
+            var marker = BuildLine(
+                "WARN",
+                "log.truncated",
+                $"maxDailyBytes={_maxDailyBytes}",
+                exception: null);
+            _writer?.WriteLine(marker);
+            _writtenBytesToday += LogEncoding.GetByteCount(marker) + LogEncoding.GetByteCount(Environment.NewLine);
+        }
+        catch
+        {
+            CloseWriter();
         }
     }
 
@@ -324,6 +419,15 @@ public sealed class DiagnosticLog : IDiagnosticLog, IDisposable
             var files = new List<(FileInfo Info, DateOnly Date)>();
             foreach (var path in Directory.EnumerateFiles(_directory, "NMTools-*.log"))
             {
+                var fileName = Path.GetFileName(path);
+                if (string.Equals(fileName, PortableLayout.UpdaterLogFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 更新器只有一个单文件日志，没有日期后缀；用最后写入时间参与保留天数与总量清理。
+                    var info = new FileInfo(path);
+                    files.Add((info, DateOnly.FromDateTime(info.LastWriteTime)));
+                    continue;
+                }
+
                 var name = Path.GetFileNameWithoutExtension(path);
                 if (!name.StartsWith(LogFilePrefix, StringComparison.OrdinalIgnoreCase))
                 {

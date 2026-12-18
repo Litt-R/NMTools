@@ -202,4 +202,105 @@ public sealed class DiagnosticLogTests : IDisposable
         Assert.True(DiagnosticLog.IsOwnedByApp(Path.Combine(AppContext.BaseDirectory, "logs")));
         Assert.False(DiagnosticLog.IsOwnedByApp(Path.Combine(Path.GetTempPath(), "somewhere")));
     }
+
+    [Theory]
+    [InlineData("debug", true)]
+    [InlineData("DEBUG", true)]
+    [InlineData(" trace ", true)]
+    [InlineData("info", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsDebugLevelEnabled_ParsesEnvironmentValue(string? value, bool expected)
+    {
+        Assert.Equal(expected, DiagnosticLog.IsDebugLevelEnabled(value));
+    }
+
+    [Fact]
+    public void Debug_IsNotWrittenByDefault()
+    {
+        using var log = new DiagnosticLog(_directory, ownsDirectory: false, debugEnabled: false);
+
+        log.Debug("test.debug", "hidden");
+        log.Info("test.visible", "shown");
+        log.Flush();
+
+        var content = ReadShared(SingleLogPath);
+        Assert.Contains("test.visible", content);
+        Assert.DoesNotContain("test.debug", content);
+        Assert.DoesNotContain("[DEBUG]", content);
+    }
+
+    [Fact]
+    public void Debug_IsWrittenWhenEnabled()
+    {
+        using var log = new DiagnosticLog(_directory, ownsDirectory: false, debugEnabled: true);
+
+        log.Debug("test.debug", "enabled detail");
+        log.Flush();
+
+        var content = ReadShared(SingleLogPath);
+        Assert.Contains("[DEBUG] test.debug | enabled detail", content);
+    }
+
+    [Fact]
+    public void DailySizeLimit_TruncatesAndLogsOnce()
+    {
+        using var log = new DiagnosticLog(
+            _directory,
+            ownsDirectory: false,
+            debugEnabled: false,
+            maxDailyBytes: 600);
+
+        for (var i = 0; i < 30; i++)
+        {
+            log.Info("test.daily", $"index={i} payload=0123456789abcdefghijklmnopqrstuvwxyz");
+        }
+
+        log.Flush();
+
+        var content = ReadShared(SingleLogPath);
+        Assert.Contains("test.daily", content);
+        Assert.Contains("log.truncated", content);
+        Assert.Equal(1, content.Split("log.truncated").Length - 1);
+        Assert.True(
+            new FileInfo(SingleLogPath).Length <= 600 + 256,
+            $"单日日志超出上限过多：{new FileInfo(SingleLogPath).Length}");
+        Assert.DoesNotContain("index=29", content);
+    }
+
+    [Fact]
+    public void Cleanup_DeletesExpiredUpdaterLog()
+    {
+        var updaterLog = Path.Combine(_directory, "NMTools-updater.log");
+        File.WriteAllText(updaterLog, "old updater log");
+        File.SetLastWriteTime(updaterLog, DateTime.Now.AddDays(-30));
+
+        using (var log = new DiagnosticLog(
+            _directory,
+            maxTotalBytes: 8L * 1024 * 1024,
+            maxRetainedDays: 7,
+            ownsDirectory: true))
+        {
+            log.Info("test.event", "trigger cleanup");
+            log.Flush();
+        }
+
+        Assert.False(File.Exists(updaterLog), "过期更新器日志应参与保留天数清理。");
+        Assert.True(File.Exists(SingleLogPath));
+    }
+
+    [Fact]
+    public void Cleanup_KeepsRecentUpdaterLog()
+    {
+        var updaterLog = Path.Combine(_directory, "NMTools-updater.log");
+        File.WriteAllText(updaterLog, "recent updater log");
+
+        using (var log = new DiagnosticLog(_directory, ownsDirectory: true))
+        {
+            log.Info("test.event", "trigger cleanup");
+            log.Flush();
+        }
+
+        Assert.True(File.Exists(updaterLog), "最近的更新器日志不应被清理。");
+    }
 }

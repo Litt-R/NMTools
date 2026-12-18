@@ -13,6 +13,7 @@ public sealed class TrayIconService : IDisposable
     private readonly Action _showWindow;
     private readonly Action _showSettings;
     private readonly Action _openLogs;
+    private readonly Action _exportDiagnostics;
     private readonly Action _exitApplication;
     private TrayMenuWindow? _menuWindow;
     private bool _disposed;
@@ -21,11 +22,13 @@ public sealed class TrayIconService : IDisposable
         Action showWindow,
         Action showSettings,
         Action openLogs,
+        Action exportDiagnostics,
         Action exitApplication)
     {
         _showWindow = showWindow ?? throw new ArgumentNullException(nameof(showWindow));
         _showSettings = showSettings ?? throw new ArgumentNullException(nameof(showSettings));
         _openLogs = openLogs ?? throw new ArgumentNullException(nameof(openLogs));
+        _exportDiagnostics = exportDiagnostics ?? throw new ArgumentNullException(nameof(exportDiagnostics));
         _exitApplication = exitApplication ?? throw new ArgumentNullException(nameof(exitApplication));
 
         (_trayIcon, _ownsTrayIcon) = CreateIcon();
@@ -104,6 +107,7 @@ public sealed class TrayIconService : IDisposable
             _showWindow,
             _showSettings,
             _openLogs,
+            _exportDiagnostics,
             _exitApplication);
         _menuWindow = menuWindow;
         menuWindow.Closed += OnMenuClosed;

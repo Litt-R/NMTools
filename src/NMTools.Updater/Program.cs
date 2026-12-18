@@ -6,8 +6,6 @@ namespace NMTools.Updater;
 
 internal static class Program
 {
-    private const string LogFileName = "updater.log";
-
     [STAThread]
     private static int Main(string[] args)
     {
@@ -22,8 +20,14 @@ internal static class Program
 
         // 日志放在 program/logs/，与主程序诊断日志同处，排查时只需要看一个目录。
         // 主程序退出后目录仍可写；写不进去时 UpdaterLog 静默降级。
-        var logger = new UpdaterLog(UpdaterLog.ResolvePath(options.AppDirectory, LogFileName));
-        logger.Write($"start pid={options.ProcessId} app={options.AppDirectory} staging={options.StagedDirectory}");
+        var logger = new UpdaterLog(UpdaterLog.ResolvePath(
+            options.AppDirectory,
+            PortableLayout.UpdaterLogFileName));
+        var updaterVersion = typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown";
+        var targetVersion = ReadStagedVersion(options.StagedDirectory);
+        logger.Write(
+            $"start pid={options.ProcessId} updaterVersion={updaterVersion} targetVersion={targetVersion} "
+            + $"app={options.AppDirectory} staging={options.StagedDirectory}");
 
         try
         {
@@ -100,6 +104,37 @@ internal static class Program
         {
             return new Version(0, 0, 0, 0);
         }
+    }
+
+    private static string ReadStagedVersion(string stagedDirectory)
+    {
+        var candidates = new[]
+        {
+            Path.Combine(stagedDirectory, PortableLayout.AppDirectoryName, PortableLayout.AppExecutableName),
+            Path.Combine(stagedDirectory, PortableLayout.AppExecutableName),
+        };
+
+        foreach (var exe in candidates)
+        {
+            try
+            {
+                if (File.Exists(exe))
+                {
+                    var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe);
+                    if (!string.IsNullOrWhiteSpace(info.FileVersion))
+                    {
+                        return info.FileVersion;
+                    }
+                }
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException)
+            {
+                // 版本信息只用于日志，读不到继续尝试其他位置。
+            }
+        }
+
+        return "unknown";
     }
 
     private static void LaunchApp(string appDirectory, Action<string> log)
@@ -262,8 +297,8 @@ internal sealed class UpdaterLog : IDisposable
     private readonly StreamWriter? _writer;
 
     /// <summary>
-    /// 解析日志路径：<c>program/logs/updater.log</c>，与主程序诊断日志同目录。
-    /// 目录不可写时由构造函数静默降级。
+    /// 解析日志路径：<c>program/logs/NMTools-updater.log</c>，与主程序诊断日志同目录，
+    /// 由主程序的日志清理规则统一管理。目录不可写时由构造函数静默降级。
     /// </summary>
     public static string ResolvePath(string appDirectory, string fileName)
     {

@@ -49,6 +49,9 @@
                 <Button Click="OnOpenLogsClick"
                         Content="打开诊断日志"
                         Style="{StaticResource TrayMenuButtonStyle}" />
+                <Button Click="OnExportDiagnosticsClick"
+                        Content="导出诊断信息"
+                        Style="{StaticResource TrayMenuButtonStyle}" />
                 <Border Height="1"
                         Margin="6,4"
                         Background="#F1F5F9"

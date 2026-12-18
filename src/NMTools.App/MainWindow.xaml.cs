@@ -73,17 +73,30 @@ public partial class MainWindow : Window
     {
         var showSequence = Interlocked.Increment(ref _showSequence);
         var showStopwatch = Stopwatch.StartNew();
+        var stepStopwatch = Stopwatch.StartNew();
         _log?.Info(
             "ui.window.show.start",
             $"seq={showSequence} trigger={trigger} visible={IsVisible} state={WindowState}");
 
+        void LogStep(string step)
+        {
+            _log?.Info(
+                "ui.window.showStep",
+                $"seq={showSequence} step={step} elapsedMs={stepStopwatch.ElapsedMilliseconds}");
+            stepStopwatch.Restart();
+        }
+
         ShowInTaskbar = true;
         ShowActivated = true;
+        LogStep("configure");
+
         if (!IsVisible)
         {
             // 仅 EnsureHandle 创建过句柄的窗口必须经由 Show() 才能被 Activate。
             Show();
         }
+
+        LogStep("show");
 
         var wasMinimized = WindowState == WindowState.Minimized;
         if (wasMinimized)
@@ -102,11 +115,16 @@ public partial class MainWindow : Window
             NativeMethods.SetForegroundWindow(handle);
         }
 
+        LogStep("foreground");
+
         Activate();
+        LogStep("activate");
 
         // 之前点击关闭按钮隐藏窗口时，WPF 可能没收到 MouseLeave，重新显示后
         // 关闭按钮会一直保留红色悬停外观；同时清理可能残留的鼠标捕获。
         ResetStalePointerState();
+        LogStep("pointer");
+
         _log?.Info(
             "ui.window.show.end",
             $"seq={showSequence} elapsedMs={showStopwatch.ElapsedMilliseconds} state={WindowState}");
@@ -482,9 +500,20 @@ public partial class MainWindow : Window
     private void OnWindowPreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (e.ChangedButton != System.Windows.Input.MouseButton.Left
-            || e.ButtonState != System.Windows.Input.MouseButtonState.Pressed
-            || FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(e.OriginalSource as DependencyObject) is not null)
+            || e.ButtonState != System.Windows.Input.MouseButtonState.Pressed)
         {
+            return;
+        }
+
+        var button = FindVisualParent<System.Windows.Controls.Primitives.ButtonBase>(e.OriginalSource as DependencyObject);
+        if (button is not null)
+        {
+            if (ReferenceEquals(button, CloseButton))
+            {
+                // 鼠标按下到 Click 之间如果被渲染或外部 hook 阻塞，这条与 ui.window.hide 的时间差能看出来。
+                _log?.Info("ui.window.closePressed", "source=closeButton");
+            }
+
             return;
         }
 
@@ -510,6 +539,7 @@ public partial class MainWindow : Window
 
     private void HideToTray(string reason)
     {
+        var stopwatch = Stopwatch.StartNew();
         _log?.Info("ui.window.hide", $"reason={reason}");
         try
         {
@@ -521,8 +551,14 @@ public partial class MainWindow : Window
             // 释放捕获失败不能阻止窗口隐藏。
         }
 
+        var captureMilliseconds = stopwatch.ElapsedMilliseconds;
         Hide();
+        var hideMilliseconds = stopwatch.ElapsedMilliseconds;
         QueueWindowSettingsSave();
+        _log?.Info(
+            "ui.window.hide.end",
+            $"reason={reason} captureMs={captureMilliseconds} hideMs={hideMilliseconds} "
+            + $"elapsedMs={stopwatch.ElapsedMilliseconds}");
     }
 
     private static T? FindVisualParent<T>(DependencyObject? source)
