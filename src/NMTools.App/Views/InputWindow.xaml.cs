@@ -506,9 +506,19 @@ public partial class InputWindow : Window
             AttachmentsPanel.Visibility = Visibility.Collapsed;
         }
 
-        if (resetPlaceholder && string.IsNullOrEmpty(InputTextBox.Text))
+        if (resetPlaceholder)
         {
-            ResetPlaceholderNotice();
+            if (string.IsNullOrEmpty(InputTextBox.Text))
+            {
+                ResetPlaceholderNotice();
+            }
+
+            if (_showingStatusTip)
+            {
+                _showingStatusTip = false;
+                TipText.Foreground = DefaultTipBrush;
+                TipText.Text = _tips[_tipIndex];
+            }
         }
 
         _log?.Info("clipboard.image.removed", $"remaining={_attachments.Count}");
