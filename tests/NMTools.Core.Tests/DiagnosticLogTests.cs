@@ -222,7 +222,7 @@ public sealed class DiagnosticLogTests : IDisposable
 
         log.Debug("test.debug", "hidden");
         log.Info("test.visible", "shown");
-        log.Flush();
+        WaitForContent(SingleLogPath, text => text.Contains("test.visible"));
 
         var content = ReadShared(SingleLogPath);
         Assert.Contains("test.visible", content);
@@ -236,7 +236,7 @@ public sealed class DiagnosticLogTests : IDisposable
         using var log = new DiagnosticLog(_directory, ownsDirectory: false, debugEnabled: true);
 
         log.Debug("test.debug", "enabled detail");
-        log.Flush();
+        WaitForContent(SingleLogPath, text => text.Contains("enabled detail"));
 
         var content = ReadShared(SingleLogPath);
         Assert.Contains("[DEBUG] test.debug | enabled detail", content);
@@ -256,7 +256,7 @@ public sealed class DiagnosticLogTests : IDisposable
             log.Info("test.daily", $"index={i} payload=0123456789abcdefghijklmnopqrstuvwxyz");
         }
 
-        log.Flush();
+        WaitForContent(SingleLogPath, text => text.Contains("log.truncated"));
 
         var content = ReadShared(SingleLogPath);
         Assert.Contains("test.daily", content);

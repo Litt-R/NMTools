@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
@@ -31,6 +32,8 @@ public partial class InputWindow : Window
     private readonly PasteShortcutBindings _pasteBindings;
     private readonly int _maxInputLength;
     private readonly bool _enableAnimations;
+    private readonly IDiagnosticLog? _log;
+    private readonly long _triggerTimestamp;
     private bool _isPositioning;
     private bool _hasPositioned;
     private int _calculatedLeft;
@@ -42,12 +45,16 @@ public partial class InputWindow : Window
         PasteShortcutBindings? pasteBindings = null,
         int maxInputLength = 100_000,
         string? initialText = null,
-        bool enableAnimations = true)
+        bool enableAnimations = true,
+        IDiagnosticLog? log = null,
+        long triggerTimestamp = 0)
     {
         _bubbleAnchorPosition = bubbleAnchorPosition;
         _pasteBindings = pasteBindings ?? new PasteShortcutBindings();
         _maxInputLength = Math.Clamp(maxInputLength, 1, 1_000_000);
         _enableAnimations = enableAnimations;
+        _log = log;
+        _triggerTimestamp = triggerTimestamp;
         InitializeComponent();
         InputTextBox.MaxLength = _maxInputLength;
         PlaceholderText.Text = BuildPlaceholderText(_pasteBindings);
@@ -67,10 +74,36 @@ public partial class InputWindow : Window
         }
         _tipTimer = new DispatcherTimer { Interval = TipRotateInterval };
         _tipTimer.Tick += OnTipTimerTick;
+        SourceInitialized += OnBubbleSourceInitialized;
+        ContentRendered += OnBubbleContentRendered;
         Loaded += OnLoaded;
         Closing += OnClosing;
         PreviewKeyDown += OnPreviewKeyDown;
         SizeChanged += OnSizeChanged;
+    }
+
+    private void LogBubbleStep(string step)
+    {
+        if (_log is null)
+        {
+            return;
+        }
+
+        var elapsedMilliseconds = _triggerTimestamp == 0
+            ? 0
+            : (long)Stopwatch.GetElapsedTime(_triggerTimestamp).TotalMilliseconds;
+        _log.Info("bridge.bubble.step", $"step={step} elapsedMs={elapsedMilliseconds}");
+    }
+
+    private void OnBubbleSourceInitialized(object? sender, EventArgs e)
+    {
+        LogBubbleStep("sourceInitialized");
+    }
+
+    private void OnBubbleContentRendered(object? sender, EventArgs e)
+    {
+        LogBubbleStep("rendered");
+        ContentRendered -= OnBubbleContentRendered;
     }
 
     public string EnteredText => InputTextBox.Text;
@@ -135,6 +168,7 @@ public partial class InputWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        LogBubbleStep("loaded");
         _tipTimer.Start();
         UpdatePlaceholder();
         Dispatcher.BeginInvoke(
@@ -142,6 +176,7 @@ public partial class InputWindow : Window
             new Action(() =>
             {
                 PositionBubble();
+                LogBubbleStep("positioned");
                 if (_enableAnimations)
                 {
                     BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, BubbleOpenFadeDuration));
@@ -152,6 +187,7 @@ public partial class InputWindow : Window
                 }
 
                 ActivateInput();
+                LogBubbleStep("activated");
             }));
     }
 
@@ -159,6 +195,8 @@ public partial class InputWindow : Window
     {
         _tipTimer.Stop();
         _tipTimer.Tick -= OnTipTimerTick;
+        SourceInitialized -= OnBubbleSourceInitialized;
+        ContentRendered -= OnBubbleContentRendered;
         Loaded -= OnLoaded;
         Closing -= OnClosing;
         PreviewKeyDown -= OnPreviewKeyDown;

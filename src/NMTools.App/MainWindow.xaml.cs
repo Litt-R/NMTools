@@ -682,7 +682,10 @@ public partial class MainWindow : Window
         string? failureMessage = null;
         try
         {
+            var triggerTimestamp = Stopwatch.GetTimestamp();
+            var hotkeyStopwatch = Stopwatch.StartNew();
             var target = _targetWindowService.CaptureForegroundWindow();
+            var captureMilliseconds = hotkeyStopwatch.ElapsedMilliseconds;
             if (target is null || !_targetWindowService.IsValidTarget(target, _options))
             {
                 // 不记录前台进程名：用户在别的软件里误按快捷键时，那是与本程序无关的信息。
@@ -693,7 +696,11 @@ public partial class MainWindow : Window
                 return;
             }
 
-            failureMessage = await RunBubbleSubmitFlowAsync(target, _unsentDraftText);
+            failureMessage = await RunBubbleSubmitFlowAsync(
+                target,
+                _unsentDraftText,
+                triggerTimestamp,
+                captureMilliseconds);
         }
         catch (Exception exception)
         {
@@ -715,21 +722,33 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task<string?> RunBubbleSubmitFlowAsync(
         TargetWindow target,
-        string? initialText)
+        string? initialText,
+        long triggerTimestamp = 0,
+        long captureMilliseconds = 0)
     {
         string? failureMessage = null;
 
         // 输入气泡不能以主窗口为 Owner：主窗口可见时，WPF 激活 Owner
         // 会把主窗口一并带到前台。气泡使用独立的 Topmost 窗口即可。
+        var createStopwatch = Stopwatch.StartNew();
         var inputWindow = new InputWindow(
             target.BubbleAnchorPosition,
             _options.PasteBindings,
             _options.MaxInputLength,
             initialText,
-            _options.EnableVisualEffects)
+            _options.EnableVisualEffects,
+            _log,
+            triggerTimestamp)
         {
             ShowActivated = true,
         };
+        var totalElapsedMilliseconds = triggerTimestamp == 0
+            ? 0
+            : (long)Stopwatch.GetElapsedTime(triggerTimestamp).TotalMilliseconds;
+        _log?.Info(
+            "bridge.bubble.created",
+            $"captureMs={captureMilliseconds} constructMs={createStopwatch.ElapsedMilliseconds} "
+            + $"elapsedMs={totalElapsedMilliseconds}");
 
         _activeInputWindow = inputWindow;
         bool? result;
