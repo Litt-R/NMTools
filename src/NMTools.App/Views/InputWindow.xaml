@@ -23,7 +23,46 @@
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="ClearType"
         PreviewMouseLeftButtonDown="OnPreviewMouseLeftButtonDown">
+    <Window.Resources>
+        <Style x:Key="AttachmentRemoveButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="#DC2626" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="ButtonBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="9">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Margin="0,-1,0,0" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="#B91C1C" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="ButtonBorder" Property="Background" Value="#991B1B" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
         <!-- 底层：聚焦微光呼吸光晕 (Active Focus Ring) -->
         <Border CornerRadius="14"
                 Background="#3B82F6"
@@ -50,8 +89,15 @@
             </Border.Effect>
         </Border>
 
+        <!-- 气泡上方：已添加图片缩略图；鼠标悬停时显示移除按钮 -->
+        <WrapPanel x:Name="AttachmentsPanel"
+                   Grid.Row="0"
+                   Margin="2,0,2,8"
+                   Visibility="Collapsed" />
+
         <!-- 顶层：白底卡片、聚焦蓝光边框、独立锐利圆角 -->
         <Border x:Name="BubbleBorder"
+                Grid.Row="1"
                 Padding="15,11"
                 Background="#FFFFFFFF"
                 BorderBrush="#3B82F6"

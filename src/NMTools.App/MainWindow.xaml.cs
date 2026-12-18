@@ -856,10 +856,10 @@ public partial class MainWindow : Window
             $"submitted={result == true} openMs={bubbleStopwatch.ElapsedMilliseconds} "
             + $"sinceLastSubmitMs={DescribeSinceLastSubmit()}");
 
-        if (result != true || string.IsNullOrEmpty(inputWindow.EnteredText))
+        if (result != true || string.IsNullOrEmpty(inputWindow.SubmissionText))
         {
             // 用户按 Esc 取消时，若输入框已有文字则暂存于内存，下次唤起气泡自动恢复；
-            // 若用户已把输入框清空再按 Esc，则同步清空暂存草稿。
+            // 若用户已把输入框清空再按 Esc，则同步清空暂存草稿。图片附件不进入草稿。
             _unsentDraftText = string.IsNullOrEmpty(inputWindow.EnteredText)
                 ? null
                 : inputWindow.EnteredText;
@@ -867,7 +867,7 @@ public partial class MainWindow : Window
         }
 
         _unsentDraftText = null;
-        var submittedText = inputWindow.EnteredText;
+        var submittedText = inputWindow.SubmissionText;
         var selectedAction = inputWindow.SelectedPasteAction ?? PasteShortcutAction.Enter;
         _lastSubmittedTarget = target;
         _lastSubmittedText = submittedText;

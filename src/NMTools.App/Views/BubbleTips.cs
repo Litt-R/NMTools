@@ -10,6 +10,7 @@ public static class BubbleTips
         "没粘上？多半是 NX 抖了一下，文字还在剪贴板",
         "Shift + Enter 换行，Esc 取消",
         "按住 Alt 拖拽可移动气泡",
+        "Ctrl+V 可把剪贴板图片转 Data URI",
         "不同快捷键对应不同粘贴方式，可在设置修改",
     };
 

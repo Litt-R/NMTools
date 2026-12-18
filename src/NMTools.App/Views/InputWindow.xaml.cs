@@ -5,7 +5,12 @@ using System.Windows.Input;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using NMTools.App.Infrastructure;
+using NMTools.App.Services;
 using NMTools.Core;
+using WpfBorder = System.Windows.Controls.Border;
+using WpfButton = System.Windows.Controls.Button;
+using WpfGrid = System.Windows.Controls.Grid;
+using WpfTextBlock = System.Windows.Controls.TextBlock;
 
 namespace NMTools.App.Views;
 
@@ -16,6 +21,8 @@ public partial class InputWindow : Window
     private const double WindowVisualMargin = 8;
     private const double MaxBubbleHeight = 420;
     private const int LogicalDpi = 96;
+    private const int MaxImageAttachments = 6;
+    private const double AttachmentThumbnailSize = 64;
     private static readonly TimeSpan TipRotateInterval = TimeSpan.FromSeconds(12);
     private static readonly Duration TipFadeDuration = new(TimeSpan.FromMilliseconds(250));
     private static readonly Duration BubbleOpenFadeDuration = new(TimeSpan.FromMilliseconds(95));
@@ -23,11 +30,21 @@ public partial class InputWindow : Window
         CreateFrozenBrush(148, 163, 184);
     private static readonly System.Windows.Media.SolidColorBrush RestoredDraftTipBrush =
         CreateFrozenBrush(37, 99, 235);
+    private static readonly System.Windows.Media.SolidColorBrush ErrorBrush =
+        CreateFrozenBrush(220, 38, 38);
 
     private readonly DispatcherTimer _tipTimer;
     private readonly IReadOnlyList<string> _tips = BubbleTips.CreateRotation();
+    private readonly string _defaultPlaceholderText;
+    private readonly System.Windows.Media.Brush _defaultPlaceholderBrush;
+    private readonly ClipboardImageService _clipboardImageService;
     private int _tipIndex;
     private bool _showingRestoredDraftTip;
+    private bool _showingStatusTip;
+    private bool _placeholderNoticeActive;
+    private bool _isSubmitting;
+    private bool _isClosed;
+    private readonly List<ImageAttachment> _attachments = [];
     private readonly ScreenPosition _bubbleAnchorPosition;
     private readonly PasteShortcutBindings _pasteBindings;
     private readonly int _maxInputLength;
@@ -49,7 +66,8 @@ public partial class InputWindow : Window
         bool enableAnimations = true,
         IDiagnosticLog? log = null,
         long triggerTimestamp = 0,
-        bool isPrewarm = false)
+        bool isPrewarm = false,
+        ClipboardImageService? clipboardImageService = null)
     {
         _bubbleAnchorPosition = bubbleAnchorPosition;
         _pasteBindings = pasteBindings ?? new PasteShortcutBindings();
@@ -59,8 +77,11 @@ public partial class InputWindow : Window
         _triggerTimestamp = triggerTimestamp;
         _isPrewarm = isPrewarm;
         InitializeComponent();
+        _clipboardImageService = clipboardImageService ?? new ClipboardImageService(_log);
+        _defaultPlaceholderText = BuildPlaceholderText(_pasteBindings);
+        _defaultPlaceholderBrush = PlaceholderText.Foreground;
         InputTextBox.MaxLength = _maxInputLength;
-        PlaceholderText.Text = BuildPlaceholderText(_pasteBindings);
+        PlaceholderText.Text = _defaultPlaceholderText;
         if (!string.IsNullOrEmpty(initialText))
         {
             InputTextBox.Text = initialText.Length > _maxInputLength
@@ -111,6 +132,12 @@ public partial class InputWindow : Window
 
     public string EnteredText => InputTextBox.Text;
 
+    /// <summary>
+    /// 真正提交给远程的文本：用户输入 + 已添加图片的单行 Data URI。
+    /// EnteredText 仍只返回输入框文字，供取消时保存草稿，不把图片编码写进草稿。
+    /// </summary>
+    public string SubmissionText { get; private set; } = string.Empty;
+
     public bool WasSubmitted { get; private set; }
 
     public PasteShortcutAction? SelectedPasteAction { get; private set; }
@@ -148,6 +175,7 @@ public partial class InputWindow : Window
             return;
         }
 
+        _showingStatusTip = false;
         if (!_enableAnimations)
         {
             _showingRestoredDraftTip = false;
@@ -202,6 +230,7 @@ public partial class InputWindow : Window
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _isClosed = true;
         _tipTimer.Stop();
         _tipTimer.Tick -= OnTipTimerTick;
         SourceInitialized -= OnBubbleSourceInitialized;
@@ -210,12 +239,48 @@ public partial class InputWindow : Window
         Closing -= OnClosing;
         PreviewKeyDown -= OnPreviewKeyDown;
         SizeChanged -= OnSizeChanged;
+        foreach (var item in _attachments.ToArray())
+        {
+            DetachAttachmentEvents(item);
+            item.CancelAndClear();
+        }
+
+        _attachments.Clear();
+        AttachmentsPanel.Children.Clear();
     }
 
     private void OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key == Key.ImeProcessed)
         {
+            return;
+        }
+
+        if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (_isSubmitting || e.IsRepeat)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            var capture = _clipboardImageService.CaptureForPaste();
+            if (capture.Status == ClipboardImageCaptureStatus.NoImage)
+            {
+                // 文本剪贴板保持 WPF TextBox 原有粘贴行为。
+                return;
+            }
+
+            e.Handled = true;
+            if (capture.Status == ClipboardImageCaptureStatus.Failed)
+            {
+                ShowBubbleNotice(
+                    capture.ErrorCode == "clipboardBusy" ? "剪贴板被占用，请稍后重试" : "读取剪贴板图片失败",
+                    isError: true);
+                return;
+            }
+
+            AddImageAttachment(capture);
             return;
         }
 
@@ -229,9 +294,264 @@ public partial class InputWindow : Window
         var shortcutAction = ResolveShortcutAction(e.Key, Keyboard.Modifiers);
         if (shortcutAction is not null)
         {
-            Submit(shortcutAction.Value);
             e.Handled = true;
+            _ = SubmitAsync(shortcutAction.Value);
         }
+    }
+
+    private void AddImageAttachment(ClipboardImageCapture capture)
+    {
+        if (_isClosed)
+        {
+            return;
+        }
+
+        if (_attachments.Count >= MaxImageAttachments)
+        {
+            ShowBubbleNotice($"最多添加 {MaxImageAttachments} 张图片", isError: true);
+            return;
+        }
+
+        var item = new ImageAttachment { Capture = capture };
+        CreateAttachmentCard(item);
+        _attachments.Add(item);
+        AttachmentsPanel.Children.Add(item.Card);
+        AttachmentsPanel.Visibility = Visibility.Visible;
+        ShowBubbleNotice("正在转换图片为 Base64…", isError: false);
+        RequestBubblePosition();
+        item.ConversionTask = RunAttachmentConversionAsync(item, capture);
+    }
+
+    private async Task RunAttachmentConversionAsync(ImageAttachment item, ClipboardImageCapture capture)
+    {
+        try
+        {
+            var result = await _clipboardImageService.ConvertToDataUriAsync(capture, item.Cancellation.Token);
+            if (item.IsRemoved || _isClosed)
+            {
+                return;
+            }
+
+            if (!result.Succeeded || string.IsNullOrEmpty(result.DataUri))
+            {
+                RemoveAttachment(item, resetPlaceholder: false);
+                ShowBubbleNotice(result.UserMessage, isError: true);
+                return;
+            }
+
+            item.DataUri = result.DataUri;
+            item.MimeType = result.MimeType;
+            item.RawByteCount = result.RawByteCount;
+            ApplyAttachmentReady(item, result);
+            var message = string.IsNullOrEmpty(InputTextBox.Text)
+                ? $"{result.UserMessage}，按 Enter 发送"
+                : result.UserMessage;
+            ShowBubbleNotice(message, isError: false);
+        }
+        catch (OperationCanceledException)
+        {
+            // 用户点击 X 或关闭气泡时取消；不再更新界面。
+        }
+        catch (Exception exception)
+        {
+            if (item.IsRemoved || _isClosed)
+            {
+                return;
+            }
+
+            RemoveAttachment(item, resetPlaceholder: false);
+            ShowBubbleNotice("图片处理失败", isError: true);
+            _log?.Warn(
+                "clipboard.image.failed",
+                $"source=ui reason=attachFailed error={exception.GetType().Name} hr=0x{exception.HResult:X8}");
+        }
+        finally
+        {
+            item.Capture = null;
+            item.DisposeCancellation();
+        }
+    }
+
+    private void CreateAttachmentCard(ImageAttachment item)
+    {
+        var placeholder = new WpfTextBlock
+        {
+            Text = "图片",
+            FontSize = 11,
+            Foreground = DefaultTipBrush,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+            IsHitTestVisible = false,
+        };
+        var statusText = new WpfTextBlock
+        {
+            Text = "转换中",
+            FontSize = 10,
+            Foreground = System.Windows.Media.Brushes.White,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = System.Windows.VerticalAlignment.Center,
+        };
+        var statusOverlay = new WpfBorder
+        {
+            Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromArgb(150, 15, 23, 42)),
+            CornerRadius = new CornerRadius(10),
+            Child = statusText,
+            IsHitTestVisible = false,
+        };
+        var removeButton = new WpfButton
+        {
+            Content = "×",
+            Style = (Style)FindResource("AttachmentRemoveButtonStyle"),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
+            VerticalAlignment = System.Windows.VerticalAlignment.Top,
+            Margin = new Thickness(0, 2, 2, 0),
+            Visibility = Visibility.Collapsed,
+            ToolTip = "移除图片",
+            Tag = item,
+        };
+        removeButton.Click += OnRemoveAttachmentClick;
+
+        var grid = new WpfGrid();
+        grid.Children.Add(placeholder);
+        grid.Children.Add(statusOverlay);
+        grid.Children.Add(removeButton);
+
+        var card = new WpfBorder
+        {
+            Width = AttachmentThumbnailSize,
+            Height = AttachmentThumbnailSize,
+            CornerRadius = new CornerRadius(10),
+            Background = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(241, 245, 249)),
+            BorderBrush = new System.Windows.Media.SolidColorBrush(
+                System.Windows.Media.Color.FromRgb(203, 213, 225)),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 8, 8),
+            ClipToBounds = true,
+            Child = grid,
+            Tag = item,
+        };
+        card.MouseEnter += OnAttachmentMouseEnter;
+        card.MouseLeave += OnAttachmentMouseLeave;
+
+        item.Card = card;
+        item.RemoveButton = removeButton;
+        item.StatusOverlay = statusOverlay;
+        item.PlaceholderText = placeholder;
+    }
+
+    private void ApplyAttachmentReady(ImageAttachment item, ClipboardImageConversionResult result)
+    {
+        item.StatusOverlay.Visibility = Visibility.Collapsed;
+        if (result.Thumbnail is not null)
+        {
+            var brush = new System.Windows.Media.ImageBrush(result.Thumbnail)
+            {
+                Stretch = System.Windows.Media.Stretch.UniformToFill,
+            };
+            brush.Freeze();
+            item.Card.Background = brush;
+            item.PlaceholderText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            var slash = result.MimeType.IndexOf('/');
+            item.PlaceholderText.Text = slash >= 0 && slash < result.MimeType.Length - 1
+                ? result.MimeType[(slash + 1)..].ToUpperInvariant()
+                : "IMG";
+        }
+
+        item.Card.ToolTip = result.UserMessage;
+    }
+
+    private void OnAttachmentMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (sender is WpfBorder { Tag: ImageAttachment item } && !item.IsRemoved)
+        {
+            item.RemoveButton.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void OnAttachmentMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (sender is WpfBorder { Tag: ImageAttachment item })
+        {
+            item.RemoveButton.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnRemoveAttachmentClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is WpfButton { Tag: ImageAttachment item })
+        {
+            RemoveAttachment(item, resetPlaceholder: true);
+        }
+    }
+
+    private void RemoveAttachment(ImageAttachment item, bool resetPlaceholder)
+    {
+        if (!_attachments.Remove(item))
+        {
+            return;
+        }
+
+        DetachAttachmentEvents(item);
+        item.Card.Background = null;
+        item.Card.Child = null;
+        item.CancelAndClear();
+        AttachmentsPanel.Children.Remove(item.Card);
+        if (AttachmentsPanel.Children.Count == 0)
+        {
+            AttachmentsPanel.Visibility = Visibility.Collapsed;
+        }
+
+        if (resetPlaceholder && string.IsNullOrEmpty(InputTextBox.Text))
+        {
+            ResetPlaceholderNotice();
+        }
+
+        _log?.Info("clipboard.image.removed", $"remaining={_attachments.Count}");
+        RequestBubblePosition();
+    }
+
+    private void DetachAttachmentEvents(ImageAttachment item)
+    {
+        item.Card.MouseEnter -= OnAttachmentMouseEnter;
+        item.Card.MouseLeave -= OnAttachmentMouseLeave;
+        item.RemoveButton.Click -= OnRemoveAttachmentClick;
+    }
+
+    private void ResetPlaceholderNotice()
+    {
+        if (!_placeholderNoticeActive)
+        {
+            return;
+        }
+
+        _placeholderNoticeActive = false;
+        PlaceholderText.Text = _defaultPlaceholderText;
+        PlaceholderText.Foreground = _defaultPlaceholderBrush;
+    }
+
+    private void ShowBubbleNotice(string message, bool isError)
+    {
+        if (_isPrewarm)
+        {
+            return;
+        }
+
+        if (string.IsNullOrEmpty(InputTextBox.Text))
+        {
+            _placeholderNoticeActive = true;
+            PlaceholderText.Text = message;
+            PlaceholderText.Foreground = isError ? ErrorBrush : RestoredDraftTipBrush;
+            return;
+        }
+
+        _showingStatusTip = true;
+        TipText.Text = message;
+        TipText.Foreground = isError ? ErrorBrush : RestoredDraftTipBrush;
     }
 
     private PasteShortcutAction? ResolveShortcutAction(Key key, ModifierKeys modifiers)
@@ -248,6 +568,15 @@ public partial class InputWindow : Window
 
     private void OnTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
     {
+        ResetPlaceholderNotice();
+
+        if (_showingStatusTip)
+        {
+            _showingStatusTip = false;
+            TipText.Foreground = DefaultTipBrush;
+            TipText.Text = _tips[_tipIndex];
+        }
+
         if (_showingRestoredDraftTip)
         {
             _showingRestoredDraftTip = false;
@@ -281,16 +610,80 @@ public partial class InputWindow : Window
         }
     }
 
-    private void Submit(PasteShortcutAction action)
+    private async Task SubmitAsync(PasteShortcutAction action)
     {
-        if (string.IsNullOrEmpty(InputTextBox.Text))
+        if (_isSubmitting || _isClosed)
         {
             return;
         }
 
-        SelectedPasteAction = action;
-        WasSubmitted = true;
-        DialogResult = true;
+        if (string.IsNullOrEmpty(InputTextBox.Text) && _attachments.Count == 0)
+        {
+            return;
+        }
+
+        _isSubmitting = true;
+        var originalIsReadOnly = InputTextBox.IsReadOnly;
+        try
+        {
+            if (_attachments.Any(item => !item.IsRemoved && string.IsNullOrEmpty(item.DataUri)))
+            {
+                ShowBubbleNotice("正在转换图片为 Base64…", isError: false);
+            }
+
+            InputTextBox.IsReadOnly = true;
+            var tasks = _attachments
+                .Select(item => item.ConversionTask)
+                .Where(task => task is not null)
+                .Cast<Task>()
+                .ToArray();
+            if (tasks.Length > 0)
+            {
+                await Task.WhenAll(tasks);
+            }
+
+            if (_isClosed)
+            {
+                return;
+            }
+
+            var dataUris = _attachments
+                .Where(item => !item.IsRemoved && !string.IsNullOrEmpty(item.DataUri))
+                .Select(item => item.DataUri!)
+                .ToList();
+            var text = InputTextBox.Text;
+            if (string.IsNullOrEmpty(text) && dataUris.Count == 0)
+            {
+                return;
+            }
+
+            SubmissionText = SubmissionTextComposer.Compose(text, dataUris);
+            SelectedPasteAction = action;
+            WasSubmitted = true;
+            DialogResult = true;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            if (!_isClosed)
+            {
+                ShowBubbleNotice("提交失败，请重试", isError: true);
+            }
+
+            _log?.Warn(
+                "clipboard.image.failed",
+                $"source=submit reason=submitFailed error={exception.GetType().Name} hr=0x{exception.HResult:X8}");
+        }
+        finally
+        {
+            _isSubmitting = false;
+            if (!_isClosed)
+            {
+                InputTextBox.IsReadOnly = originalIsReadOnly;
+            }
+        }
     }
 
     private void ActivateInput()
@@ -378,8 +771,10 @@ public partial class InputWindow : Window
                 return;
             }
 
-            var bubbleWidth = windowRect.Right - windowRect.Left;
-            var bubbleHeight = windowRect.Bottom - windowRect.Top;
+            var windowWidth = windowRect.Right - windowRect.Left;
+            var windowHeight = windowRect.Bottom - windowRect.Top;
+            var attachmentOffset = GetAttachmentOffsetPixels(scale);
+            var bubbleHeight = Math.Max(1, windowHeight - attachmentOffset);
             var edgeMargin = (int)Math.Round(ScreenEdgeMargin * scale);
             var visualMargin = (int)Math.Round(WindowVisualMargin * scale);
             var gap = (int)Math.Round(BubbleGap * scale);
@@ -393,7 +788,7 @@ public partial class InputWindow : Window
             if (!_hasPositioned)
             {
                 var left = _bubbleAnchorPosition.X - visualMargin;
-                _calculatedLeft = Math.Clamp(left, workLeft + edgeMargin, workRight - bubbleWidth - edgeMargin);
+                _calculatedLeft = Math.Clamp(left, workLeft + edgeMargin, workRight - windowWidth - edgeMargin);
             }
 
             var belowTop = _bubbleAnchorPosition.Y + gap;
@@ -405,11 +800,16 @@ public partial class InputWindow : Window
                 : aboveTop;
             top = Math.Clamp(top, workTop + edgeMargin, workBottom - bubbleHeight - edgeMargin);
 
+            // 图片附件在气泡上方：窗口整体向上多占 attachmentOffset，使气泡本体仍贴着原锚点。
+            var windowTop = top - attachmentOffset;
+            var maxWindowTop = Math.Max(workTop + edgeMargin, workBottom - windowHeight - edgeMargin);
+            windowTop = Math.Clamp(windowTop, workTop + edgeMargin, maxWindowTop);
+
             NativeMethods.SetWindowPos(
                 handle,
                 IntPtr.Zero,
                 _calculatedLeft,
-                top,
+                windowTop,
                 0,
                 0,
                 NativeMethods.SetWindowPosNoSize
@@ -420,6 +820,81 @@ public partial class InputWindow : Window
         finally
         {
             _isPositioning = false;
+        }
+    }
+
+    private int GetAttachmentOffsetPixels(double scale)
+    {
+        if (AttachmentsPanel.Visibility != Visibility.Visible || AttachmentsPanel.ActualHeight <= 0)
+        {
+            return 0;
+        }
+
+        var offset = AttachmentsPanel.ActualHeight
+            + AttachmentsPanel.Margin.Top
+            + AttachmentsPanel.Margin.Bottom;
+        return (int)Math.Round(offset * scale);
+    }
+
+    private sealed class ImageAttachment
+    {
+        private bool _cancellationDisposed;
+
+        public ClipboardImageCapture? Capture { get; set; }
+
+        public CancellationTokenSource Cancellation { get; } = new();
+
+        public Task? ConversionTask { get; set; }
+
+        public string? DataUri { get; set; }
+
+        public string MimeType { get; set; } = string.Empty;
+
+        public int RawByteCount { get; set; }
+
+        public bool IsRemoved { get; private set; }
+
+        public WpfBorder Card { get; set; } = null!;
+
+        public WpfButton RemoveButton { get; set; } = null!;
+
+        public WpfBorder StatusOverlay { get; set; } = null!;
+
+        public WpfTextBlock PlaceholderText { get; set; } = null!;
+
+        public void CancelAndClear()
+        {
+            IsRemoved = true;
+            DataUri = null;
+            Capture = null;
+            MimeType = string.Empty;
+            RawByteCount = 0;
+            if (!_cancellationDisposed)
+            {
+                try
+                {
+                    Cancellation.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+
+            if (ConversionTask is null || ConversionTask.IsCompleted)
+            {
+                DisposeCancellation();
+            }
+        }
+
+        public void DisposeCancellation()
+        {
+            if (_cancellationDisposed)
+            {
+                return;
+            }
+
+            _cancellationDisposed = true;
+            Cancellation.Dispose();
         }
     }
 
