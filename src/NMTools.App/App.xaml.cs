@@ -135,6 +135,7 @@ public partial class App : System.Windows.Application
             // 窗口不显示就不会触发 Loaded，所以自动检查必须在这里单独发起；
             // 否则开机自启动的用户永远等不到检查。检查本身异步且失败静默，不会让窗口冒出来。
             _mainWindow.StartStartupUpdateCheckIfEnabled();
+            _mainWindow.PrewarmMainWindowOnIdle();
             _mainWindow.PrewarmInputBubbleOnIdle();
             return;
         }

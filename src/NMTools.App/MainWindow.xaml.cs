@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private bool _resourcesDisposed;
     private long _lastSubmitTimestamp;
     private int _showSequence;
+    private bool _mainWindowPrewarmStarted;
     private bool _bubblePrewarmStarted;
     private readonly object _windowSettingsSaveLock = new();
     private Task _pendingWindowSettingsSave = Task.CompletedTask;
@@ -155,6 +156,83 @@ public partial class MainWindow : Window
     {
         // 只创建窗口句柄、不显示窗口，使 SourceInitialized 里的全局热键注册照常执行。
         _ = new WindowInteropHelper(this).EnsureHandle();
+    }
+
+    /// <summary>
+    /// 托盘启动时只调用 EnsureHandle 不会初始化首次 Show() 的布局/渲染路径；用户第一次双击托盘
+    /// 时 Show() 可能阻塞数秒。启动后空闲时在屏幕外以透明、不激活的方式真实 Show 一次再 Hide，
+    /// 把这部分一次性耗时提前吸收，并恢复窗口位置和显示属性。
+    /// </summary>
+    public void PrewarmMainWindowOnIdle()
+    {
+        if (_mainWindowPrewarmStarted)
+        {
+            return;
+        }
+
+        _mainWindowPrewarmStarted = true;
+        Dispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+            new Action(() =>
+            {
+                if (IsVisible || IsUiAutomation)
+                {
+                    return;
+                }
+
+                var stopwatch = Stopwatch.StartNew();
+                var originalLeft = Left;
+                var originalTop = Top;
+                var originalOpacity = Opacity;
+                var originalShowInTaskbar = ShowInTaskbar;
+                var originalShowActivated = ShowActivated;
+                var originalStartupLocation = WindowStartupLocation;
+                var originalWindowState = WindowState;
+                try
+                {
+                    ShowInTaskbar = false;
+                    ShowActivated = false;
+                    WindowStartupLocation = WindowStartupLocation.Manual;
+                    WindowState = WindowState.Normal;
+                    Left = -32000;
+                    Top = -32000;
+                    // 屏幕外 1% 透明度，肉眼不可见但让 WPF 真正走一遍首帧布局/渲染。
+                    Opacity = 0.01;
+                    var showStopwatch = Stopwatch.StartNew();
+                    Show();
+                    var showMilliseconds = showStopwatch.ElapsedMilliseconds;
+                    Hide();
+                    _log?.Info(
+                        "ui.window.prewarm",
+                        $"showMs={showMilliseconds} elapsedMs={stopwatch.ElapsedMilliseconds} "
+                        + ProcessDiagnostics.Describe());
+                }
+                catch (Exception exception)
+                {
+                    try
+                    {
+                        Hide();
+                    }
+                    catch
+                    {
+                        // 预热清理失败不能覆盖真正的异常记录。
+                    }
+
+                    _log?.Warn(
+                        "ui.window.prewarmFailed",
+                        $"error={exception.GetType().Name} hr=0x{exception.HResult:X8}");
+                }
+                finally
+                {
+                    WindowState = originalWindowState;
+                    Left = originalLeft;
+                    Top = originalTop;
+                    Opacity = originalOpacity;
+                    ShowInTaskbar = originalShowInTaskbar;
+                    ShowActivated = originalShowActivated;
+                    WindowStartupLocation = originalStartupLocation;
+                }
+            }));
     }
 
     /// <summary>
