@@ -156,6 +156,37 @@ public partial class MainWindow : Window
         _ = new WindowInteropHelper(this).EnsureHandle();
     }
 
+    /// <summary>
+    /// 输入气泡第一次构造时 XAML/资源的冷启动可能耗时数秒；启动后空闲时预先构造一次丢弃，
+    /// 让用户第一次按快捷键时直接命中已初始化的 WPF 资源。仅构造不显示窗口。
+    /// </summary>
+    public void PrewarmInputBubbleOnIdle()
+    {
+        Dispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+            new Action(() =>
+            {
+                var stopwatch = Stopwatch.StartNew();
+                try
+                {
+                    var warmup = new InputWindow(
+                        new ScreenPosition(0, 0),
+                        _options.PasteBindings,
+                        _options.MaxInputLength,
+                        initialText: null,
+                        _options.EnableVisualEffects);
+                    GC.KeepAlive(warmup);
+                    _log?.Info("bridge.bubble.prewarm", $"elapsedMs={stopwatch.ElapsedMilliseconds}");
+                }
+                catch (Exception exception)
+                {
+                    _log?.Warn(
+                        "bridge.bubble.prewarmFailed",
+                        $"error={exception.GetType().Name} hr=0x{exception.HResult:X8}");
+                }
+            }));
+    }
+
     public void ShowSettings()
     {
         if (_settingsOpen)
