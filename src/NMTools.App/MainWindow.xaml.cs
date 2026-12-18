@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private bool _resourcesDisposed;
     private long _lastSubmitTimestamp;
     private int _showSequence;
+    private bool _bubblePrewarmStarted;
     private readonly object _windowSettingsSaveLock = new();
     private Task _pendingWindowSettingsSave = Task.CompletedTask;
 
@@ -157,31 +158,85 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 输入气泡第一次构造时 XAML/资源的冷启动可能耗时数秒；启动后空闲时预先构造一次丢弃，
-    /// 让用户第一次按快捷键时直接命中已初始化的 WPF 资源。仅构造不显示窗口。
+    /// 输入气泡第一次构造、创建窗口句柄、布局和首帧渲染都可能耗时数秒；启动后空闲时
+    /// 在屏幕外以完全透明、不激活的方式真实显示一次再关闭，让用户第一次按快捷键时
+    /// 直接命中已经初始化过的 WPF 资源与窗口/渲染路径。
     /// </summary>
     public void PrewarmInputBubbleOnIdle()
     {
+        if (_bubblePrewarmStarted)
+        {
+            return;
+        }
+
+        _bubblePrewarmStarted = true;
         Dispatcher.BeginInvoke(
             System.Windows.Threading.DispatcherPriority.ApplicationIdle,
             new Action(() =>
             {
                 var stopwatch = Stopwatch.StartNew();
+                InputWindow? warmup = null;
                 try
                 {
-                    var warmup = new InputWindow(
+                    long? renderedMilliseconds = null;
+                    var window = new InputWindow(
                         new ScreenPosition(0, 0),
                         _options.PasteBindings,
                         _options.MaxInputLength,
                         initialText: null,
-                        _options.EnableVisualEffects);
-                    GC.KeepAlive(warmup);
-                    _log?.Info(
-                        "bridge.bubble.prewarm",
-                        $"elapsedMs={stopwatch.ElapsedMilliseconds} {ProcessDiagnostics.Describe()}");
+                        _options.EnableVisualEffects,
+                        _log,
+                        triggerTimestamp: 0,
+                        isPrewarm: true)
+                    {
+                        ShowInTaskbar = false,
+                        ShowActivated = false,
+                        Topmost = false,
+                        WindowStartupLocation = WindowStartupLocation.Manual,
+                        Left = -32000,
+                        Top = -32000,
+                        Opacity = 0,
+                    };
+                    warmup = window;
+                    var constructMilliseconds = stopwatch.ElapsedMilliseconds;
+                    window.ContentRendered += (_, _) =>
+                        renderedMilliseconds = stopwatch.ElapsedMilliseconds;
+
+                    var showStopwatch = Stopwatch.StartNew();
+                    window.Show();
+                    var showMilliseconds = showStopwatch.ElapsedMilliseconds;
+
+                    Dispatcher.BeginInvoke(
+                        System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                        new Action(() =>
+                        {
+                            try
+                            {
+                                window.Close();
+                            }
+                            catch
+                            {
+                                // 预热窗口关闭失败不影响主流程。
+                            }
+
+                            _log?.Info(
+                                "bridge.bubble.prewarm",
+                                $"constructMs={constructMilliseconds} showMs={showMilliseconds} "
+                                + $"renderedMs={renderedMilliseconds?.ToString() ?? "none"} "
+                                + $"elapsedMs={stopwatch.ElapsedMilliseconds} {ProcessDiagnostics.Describe()}");
+                        }));
                 }
                 catch (Exception exception)
                 {
+                    try
+                    {
+                        warmup?.Close();
+                    }
+                    catch
+                    {
+                        // 预热清理失败不能覆盖真正的异常记录。
+                    }
+
                     _log?.Warn(
                         "bridge.bubble.prewarmFailed",
                         $"error={exception.GetType().Name} hr=0x{exception.HResult:X8}");

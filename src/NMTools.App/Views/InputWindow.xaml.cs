@@ -34,6 +34,7 @@ public partial class InputWindow : Window
     private readonly bool _enableAnimations;
     private readonly IDiagnosticLog? _log;
     private readonly long _triggerTimestamp;
+    private readonly bool _isPrewarm;
     private bool _isPositioning;
     private bool _hasPositioned;
     private int _calculatedLeft;
@@ -47,7 +48,8 @@ public partial class InputWindow : Window
         string? initialText = null,
         bool enableAnimations = true,
         IDiagnosticLog? log = null,
-        long triggerTimestamp = 0)
+        long triggerTimestamp = 0,
+        bool isPrewarm = false)
     {
         _bubbleAnchorPosition = bubbleAnchorPosition;
         _pasteBindings = pasteBindings ?? new PasteShortcutBindings();
@@ -55,6 +57,7 @@ public partial class InputWindow : Window
         _enableAnimations = enableAnimations;
         _log = log;
         _triggerTimestamp = triggerTimestamp;
+        _isPrewarm = isPrewarm;
         InitializeComponent();
         InputTextBox.MaxLength = _maxInputLength;
         PlaceholderText.Text = BuildPlaceholderText(_pasteBindings);
@@ -84,7 +87,7 @@ public partial class InputWindow : Window
 
     private void LogBubbleStep(string step)
     {
-        if (_log is null)
+        if (_log is null || _isPrewarm)
         {
             return;
         }
@@ -168,6 +171,12 @@ public partial class InputWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (_isPrewarm)
+        {
+            // 预热只走一遍真实窗口的创建/布局/渲染路径，不启动提示轮换、不定位、不抢焦点。
+            return;
+        }
+
         LogBubbleStep("loaded");
         _tipTimer.Start();
         UpdatePlaceholder();
