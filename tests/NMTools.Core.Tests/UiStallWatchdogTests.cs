@@ -51,6 +51,9 @@ public sealed class UiStallWatchdogTests
         Assert.Equal("WARN", stall.Level);
         var gap = ParseGapMilliseconds(stall.Message);
         Assert.True(gap >= 300, $"Expected ui.stall gapMs >= 300, got: {stall.Message}");
+        Assert.Contains("backgroundGapMs=", stall.Message);
+        Assert.Contains("gcPauseMs=", stall.Message);
+        Assert.Contains("priorityClass=", stall.Message);
     }
 
     [Fact]
