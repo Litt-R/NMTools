@@ -21,8 +21,8 @@ public partial class InputWindow : Window
     private const double WindowVisualMargin = 8;
     private const double MaxBubbleHeight = 420;
     private const int LogicalDpi = 96;
-    private const int MaxImageAttachments = 6;
-    private const double AttachmentThumbnailSize = 64;
+    private const int MaxImageAttachments = 12;
+    private const double AttachmentThumbnailSize = 56;
     private static readonly TimeSpan TipRotateInterval = TimeSpan.FromSeconds(12);
     private static readonly Duration TipFadeDuration = new(TimeSpan.FromMilliseconds(250));
     private static readonly Duration BubbleOpenFadeDuration = new(TimeSpan.FromMilliseconds(95));
@@ -316,9 +316,12 @@ public partial class InputWindow : Window
         CreateAttachmentCard(item);
         _attachments.Add(item);
         AttachmentsPanel.Children.Add(item.Card);
-        AttachmentsPanel.Visibility = Visibility.Visible;
+        AttachmentsScrollViewer.Visibility = Visibility.Visible;
         ShowBubbleNotice("正在转换图片为 Base64…", isError: false);
         RequestBubblePosition();
+        Dispatcher.BeginInvoke(
+            DispatcherPriority.Loaded,
+            new Action(() => AttachmentsScrollViewer.ScrollToRightEnd()));
         item.ConversionTask = RunAttachmentConversionAsync(item, capture);
     }
 
@@ -427,7 +430,7 @@ public partial class InputWindow : Window
             BorderBrush = new System.Windows.Media.SolidColorBrush(
                 System.Windows.Media.Color.FromRgb(203, 213, 225)),
             BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 0, 8, 8),
+            Margin = new Thickness(0, 0, 6, 0),
             ClipToBounds = true,
             Child = grid,
             Tag = item,
@@ -503,7 +506,7 @@ public partial class InputWindow : Window
         AttachmentsPanel.Children.Remove(item.Card);
         if (AttachmentsPanel.Children.Count == 0)
         {
-            AttachmentsPanel.Visibility = Visibility.Collapsed;
+            AttachmentsScrollViewer.Visibility = Visibility.Collapsed;
         }
 
         if (resetPlaceholder)
@@ -833,16 +836,29 @@ public partial class InputWindow : Window
         }
     }
 
+    private void OnAttachmentsPreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+    {
+        if (AttachmentsScrollViewer.ScrollableWidth <= 0)
+        {
+            return;
+        }
+
+        AttachmentsScrollViewer.ScrollToHorizontalOffset(
+            AttachmentsScrollViewer.HorizontalOffset - e.Delta / 3.0);
+        e.Handled = true;
+    }
+
     private int GetAttachmentOffsetPixels(double scale)
     {
-        if (AttachmentsPanel.Visibility != Visibility.Visible || AttachmentsPanel.ActualHeight <= 0)
+        if (AttachmentsScrollViewer.Visibility != Visibility.Visible
+            || AttachmentsScrollViewer.ActualHeight <= 0)
         {
             return 0;
         }
 
-        var offset = AttachmentsPanel.ActualHeight
-            + AttachmentsPanel.Margin.Top
-            + AttachmentsPanel.Margin.Bottom;
+        var offset = AttachmentsScrollViewer.ActualHeight
+            + AttachmentsScrollViewer.Margin.Top
+            + AttachmentsScrollViewer.Margin.Bottom;
         return (int)Math.Round(offset * scale);
     }
 

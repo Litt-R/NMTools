@@ -59,10 +59,6 @@
         </Style>
     </Window.Resources>
     <Grid Margin="12">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
         <!-- 底层：聚焦微光呼吸光晕 (Active Focus Ring) -->
         <Border CornerRadius="14"
                 Background="#3B82F6"
@@ -89,15 +85,8 @@
             </Border.Effect>
         </Border>
 
-        <!-- 气泡上方：已添加图片缩略图；鼠标悬停时显示移除按钮 -->
-        <WrapPanel x:Name="AttachmentsPanel"
-                   Grid.Row="0"
-                   Margin="2,0,2,8"
-                   Visibility="Collapsed" />
-
         <!-- 顶层：白底卡片、聚焦蓝光边框、独立锐利圆角 -->
         <Border x:Name="BubbleBorder"
-                Grid.Row="1"
                 Padding="15,11"
                 Background="#FFFFFFFF"
                 BorderBrush="#3B82F6"
@@ -108,10 +97,23 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
+                <!-- 气泡卡片内部顶部：图片缩略图横向滚动条；鼠标悬停显示移除按钮 -->
+                <ScrollViewer x:Name="AttachmentsScrollViewer"
+                              Grid.Row="0"
+                              Margin="0,0,0,6"
+                              HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Disabled"
+                              PreviewMouseWheel="OnAttachmentsPreviewMouseWheel"
+                              Visibility="Collapsed">
+                    <StackPanel x:Name="AttachmentsPanel"
+                                Orientation="Horizontal" />
+                </ScrollViewer>
+
                 <TextBox x:Name="InputTextBox"
-                         Grid.Row="0"
+                         Grid.Row="1"
                          Padding="0"
                          AcceptsReturn="True"
                          Background="Transparent"
@@ -131,7 +133,7 @@
 
                 <!-- 空文本时的按键提示占位符 -->
                 <TextBlock x:Name="PlaceholderText"
-                           Grid.Row="0"
+                           Grid.Row="1"
                            IsHitTestVisible="False"
                            Margin="2,0,0,0"
                            VerticalAlignment="Center"
@@ -143,7 +145,7 @@
 
                 <!-- 底部一行：左侧轮换小提示，右侧动态字数/行数胶囊徽章；仅有文字时显示 -->
                 <Grid x:Name="FooterRow"
-                      Grid.Row="1"
+                      Grid.Row="2"
                       Margin="0,6,0,0"
                       Visibility="Collapsed"
                       IsHitTestVisible="False">
