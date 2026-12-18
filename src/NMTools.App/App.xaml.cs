@@ -49,6 +49,10 @@ public partial class App : System.Windows.Application
 
         AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        if (!IsUiAutomationMode)
+        {
+            Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        }
 
         if (!IsUiAutomationMode)
         {
@@ -105,6 +109,7 @@ public partial class App : System.Windows.Application
         {
             _uiStallWatchdog = new UiStallWatchdog(_diagnosticLog);
             _uiStallWatchdog.Start();
+            _diagnosticLog?.Info("power.process", $"reason=startup {ProcessDiagnostics.Describe()}");
         }
 
         if (_trayIconService is not null)
@@ -211,6 +216,7 @@ public partial class App : System.Windows.Application
     {
         AppDomain.CurrentDomain.UnhandledException -= OnAppDomainUnhandledException;
         TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         if (_singleInstanceService is not null)
         {
             _singleInstanceService.ShowMainWindowRequested -= OnShowMainWindowRequested;
@@ -275,6 +281,36 @@ public partial class App : System.Windows.Application
         catch
         {
             // 进程正在终止，异常处理器本身不得再抛出。
+        }
+    }
+
+    private void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        try
+        {
+            switch (e.Mode)
+            {
+                case Microsoft.Win32.PowerModes.Suspend:
+                    _diagnosticLog?.Info("power.suspend", "mode=Suspend");
+                    break;
+                case Microsoft.Win32.PowerModes.Resume:
+                    _diagnosticLog?.Info("power.resume", "mode=Resume");
+                    _diagnosticLog?.Info("power.process", $"reason=resume {ProcessDiagnostics.Describe()}");
+                    break;
+                case Microsoft.Win32.PowerModes.StatusChange:
+                    _diagnosticLog?.Info("power.statusChange", "mode=StatusChange");
+                    break;
+            }
+        }
+        catch (Exception exception)
+        {
+            try
+            {
+                _diagnosticLog?.Warn("power.logFailed", $"ex={exception.GetType().Name}");
+            }
+            catch
+            {
+            }
         }
     }
 

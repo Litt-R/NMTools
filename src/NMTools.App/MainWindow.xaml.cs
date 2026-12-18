@@ -76,7 +76,7 @@ public partial class MainWindow : Window
         var stepStopwatch = Stopwatch.StartNew();
         _log?.Info(
             "ui.window.show.start",
-            $"seq={showSequence} trigger={trigger} visible={IsVisible} state={WindowState}");
+            $"seq={showSequence} trigger={trigger} visible={IsVisible} state={WindowState} {ProcessDiagnostics.Describe()}");
 
         void LogStep(string step)
         {
@@ -176,7 +176,9 @@ public partial class MainWindow : Window
                         initialText: null,
                         _options.EnableVisualEffects);
                     GC.KeepAlive(warmup);
-                    _log?.Info("bridge.bubble.prewarm", $"elapsedMs={stopwatch.ElapsedMilliseconds}");
+                    _log?.Info(
+                        "bridge.bubble.prewarm",
+                        $"elapsedMs={stopwatch.ElapsedMilliseconds} {ProcessDiagnostics.Describe()}");
                 }
                 catch (Exception exception)
                 {
@@ -779,7 +781,7 @@ public partial class MainWindow : Window
         _log?.Info(
             "bridge.bubble.created",
             $"captureMs={captureMilliseconds} constructMs={createStopwatch.ElapsedMilliseconds} "
-            + $"elapsedMs={totalElapsedMilliseconds}");
+            + $"elapsedMs={totalElapsedMilliseconds} {ProcessDiagnostics.Describe()}");
 
         _activeInputWindow = inputWindow;
         bool? result;
