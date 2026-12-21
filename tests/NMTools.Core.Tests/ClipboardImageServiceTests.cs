@@ -170,7 +170,7 @@ public sealed class ClipboardImageServiceTests
         Assert.Equal("image/jpeg", result.MimeType);
         Assert.NotNull(result.DataUri);
         Assert.StartsWith("data:image/jpeg;base64,", result.DataUri);
-        Assert.InRange(result.EncodedCharacterCount, 1, 12_000);
+        Assert.InRange(result.EncodedCharacterCount, 6_000, 12_000);
         Assert.Equal(result.DataUri!.Length, result.EncodedCharacterCount);
         Assert.True(result.OriginalByteCount > 8192);
         Assert.Contains("已压缩", result.UserMessage);
@@ -203,7 +203,7 @@ public sealed class ClipboardImageServiceTests
         Assert.True(result.Compressed);
         Assert.Equal("image/jpeg", result.MimeType);
         Assert.StartsWith("data:image/jpeg;base64,", result.DataUri);
-        Assert.InRange(result.EncodedCharacterCount, 1, 12_000);
+        Assert.InRange(result.EncodedCharacterCount, 6_000, 12_000);
         Assert.Equal(result.DataUri!.Length, result.EncodedCharacterCount);
         Assert.Equal(pngBytes.Length, result.OriginalByteCount);
         var payload = Convert.FromBase64String(result.DataUri!["data:image/jpeg;base64,".Length..]);

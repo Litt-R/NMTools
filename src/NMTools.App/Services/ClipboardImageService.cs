@@ -60,20 +60,10 @@ public sealed record ClipboardImageConversionResult(
 public sealed class ClipboardImageService
 {
     private const long MaxSourceFileBytes = 64L * 1024 * 1024;
-
-    private static readonly (int MaxEdge, int Quality)[] CompressionAttempts =
-    [
-        (1600, 88),
-        (1600, 75),
-        (1280, 80),
-        (1280, 65),
-        (1024, 75),
-        (1024, 55),
-        (800, 65),
-        (640, 50),
-        (480, 40),
-        (320, 30),
-    ];
+    private const int MinimumCompressionQuality = 30;
+    private const int MaximumCompressionQuality = 100;
+    private const int PreferredDimensionSearchQuality = 80;
+    private const int MinimumResizeEdge = 32;
 
     private readonly IDiagnosticLog? _log;
     private readonly Func<ClipboardImageCapture> _captureClipboard;
@@ -345,21 +335,48 @@ public sealed class ClipboardImageService
     {
         try
         {
-            foreach (var (maxEdge, quality) in CompressionAttempts)
-            {
-                var resized = ResizeToMaxEdge(source, maxEdge);
-                var prepared = PrepareForJpeg(resized);
-                var bytes = EncodeJpeg(prepared, quality);
-                if (bytes.Length == 0 || bytes.Length > ImageDataUri.MaxRawImageBytes)
-                {
-                    continue;
-                }
+            var originalMaxEdge = Math.Max(source.PixelWidth, source.PixelHeight);
 
-                if (GetDataUriLength("image/jpeg", bytes.Length) <= maxEncodedCharacters)
-                {
-                    return new CompressedImage(bytes, "image/jpeg");
-                }
+            // 第一优先：保持原始分辨率，在可用字符预算内找到尽可能高的 JPEG 质量。
+            var originalPrepared = PrepareForJpeg(source);
+            var originalBytes = FindHighestFittingQuality(
+                originalPrepared,
+                maxEncodedCharacters,
+                MinimumCompressionQuality,
+                MaximumCompressionQuality);
+            if (originalBytes is not null)
+            {
+                return new CompressedImage(originalBytes, "image/jpeg");
             }
+
+            var minimumEdge = Math.Min(MinimumResizeEdge, originalMaxEdge);
+            var maximumResizedEdge = originalMaxEdge - 1;
+            if (maximumResizedEdge < minimumEdge)
+            {
+                return null;
+            }
+
+            // 第二优先：原图在最低可接受质量下都放不下时，用二分查找找出能容纳的最高分辨率，
+            // 再在该分辨率下尽量提高质量贴近 1 MiB 字符预算。
+            var baselineBytes = FindLargestFittingResizedImage(
+                source,
+                maxEncodedCharacters,
+                minimumEdge,
+                maximumResizedEdge,
+                PreferredDimensionSearchQuality);
+            if (baselineBytes is not null)
+            {
+                return new CompressedImage(baselineBytes, "image/jpeg");
+            }
+
+            // 极小预算兜底：放宽到最低质量找一个可容纳的分辨率。
+            var fallbackBytes = FindLargestFittingResizedImage(
+                source,
+                maxEncodedCharacters,
+                minimumEdge,
+                maximumResizedEdge,
+                MinimumCompressionQuality);
+            return fallbackBytes is null ? null : new CompressedImage(fallbackBytes, "image/jpeg");
         }
         catch
         {
@@ -367,6 +384,109 @@ public sealed class ClipboardImageService
         }
 
         return null;
+    }
+
+    private static byte[]? FindLargestFittingResizedImage(
+        BitmapSource source,
+        int maxEncodedCharacters,
+        int minimumEdge,
+        int maximumEdge,
+        int baselineQuality)
+    {
+        var smallest = EncodeResizedAtQuality(source, minimumEdge, baselineQuality, maxEncodedCharacters);
+        if (smallest is null)
+        {
+            return null;
+        }
+
+        var bestEdge = minimumEdge;
+        var bestBytes = smallest;
+        var low = minimumEdge + 1;
+        var high = maximumEdge;
+        while (low <= high)
+        {
+            var middle = low + ((high - low) / 2);
+            var resized = ResizeToMaxEdge(source, middle);
+            var prepared = PrepareForJpeg(resized);
+            var bytes = EncodeJpeg(prepared, baselineQuality);
+            if (FitsJpegBudget(bytes.Length, maxEncodedCharacters))
+            {
+                bestEdge = middle;
+                bestBytes = bytes;
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        var bestResized = ResizeToMaxEdge(source, bestEdge);
+        var bestPrepared = PrepareForJpeg(bestResized);
+        var tuned = FindHighestFittingQuality(
+            bestPrepared,
+            maxEncodedCharacters,
+            baselineQuality,
+            MaximumCompressionQuality);
+        return tuned ?? bestBytes;
+    }
+
+    private static byte[]? EncodeResizedAtQuality(
+        BitmapSource source,
+        int maxEdge,
+        int quality,
+        int maxEncodedCharacters)
+    {
+        var resized = ResizeToMaxEdge(source, maxEdge);
+        var prepared = PrepareForJpeg(resized);
+        var bytes = EncodeJpeg(prepared, quality);
+        return FitsJpegBudget(bytes.Length, maxEncodedCharacters) ? bytes : null;
+    }
+
+    private static byte[]? FindHighestFittingQuality(
+        BitmapSource prepared,
+        int maxEncodedCharacters,
+        int minimumQuality,
+        int maximumQuality)
+    {
+        var maximumBytes = EncodeJpeg(prepared, maximumQuality);
+        if (FitsJpegBudget(maximumBytes.Length, maxEncodedCharacters))
+        {
+            return maximumBytes;
+        }
+
+        var minimumBytes = EncodeJpeg(prepared, minimumQuality);
+        if (!FitsJpegBudget(minimumBytes.Length, maxEncodedCharacters))
+        {
+            return null;
+        }
+
+        var best = minimumBytes;
+        var low = minimumQuality + 1;
+        var high = maximumQuality - 1;
+        while (low <= high)
+        {
+            var middle = low + ((high - low) / 2);
+            var bytes = EncodeJpeg(prepared, middle);
+            if (FitsJpegBudget(bytes.Length, maxEncodedCharacters))
+            {
+                best = bytes;
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        return best;
+    }
+
+    private static bool FitsJpegBudget(int byteCount, int maxEncodedCharacters)
+    {
+        return byteCount > 0
+            && byteCount <= ImageDataUri.MaxRawImageBytes
+            && GetDataUriLength("image/jpeg", byteCount) <= maxEncodedCharacters;
     }
 
     private static int GetDataUriLength(string mimeType, int byteCount)
