@@ -295,9 +295,18 @@ public partial class App : System.Windows.Application
                     _diagnosticLog?.Info("power.suspend", "mode=Suspend");
                     break;
                 case Microsoft.Win32.PowerModes.Resume:
+                {
                     _diagnosticLog?.Info("power.resume", "mode=Resume");
                     _diagnosticLog?.Info("power.process", $"reason=resume {ProcessDiagnostics.Describe()}");
+                    var mainWindow = _mainWindow;
+                    if (mainWindow is not null)
+                    {
+                        mainWindow.Dispatcher.BeginInvoke(
+                            System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                            new Action(() => mainWindow.PrewarmAfterResume()));
+                    }
                     break;
+                }
                 case Microsoft.Win32.PowerModes.StatusChange:
                     _diagnosticLog?.Info("power.statusChange", "mode=StatusChange");
                     break;

@@ -236,6 +236,18 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// 系统休眠恢复后 WPF/DWM 资源和窗口页面可能需要重新预热；重新执行一次主窗口和输入气泡的
+    /// 屏幕外预热，避免恢复后第一次双击托盘或打开气泡时出现数秒 UI 线程阻塞。
+    /// </summary>
+    public void PrewarmAfterResume()
+    {
+        _mainWindowPrewarmStarted = false;
+        _bubblePrewarmStarted = false;
+        PrewarmMainWindowOnIdle();
+        PrewarmInputBubbleOnIdle();
+    }
+
+    /// <summary>
     /// 输入气泡第一次构造、创建窗口句柄、布局和首帧渲染都可能耗时数秒；启动后空闲时
     /// 在屏幕外以完全透明、不激活的方式真实显示一次再关闭，让用户第一次按快捷键时
     /// 直接命中已经初始化过的 WPF 资源与窗口/渲染路径。
@@ -273,7 +285,8 @@ public partial class MainWindow : Window
                         WindowStartupLocation = WindowStartupLocation.Manual,
                         Left = -32000,
                         Top = -32000,
-                        Opacity = 0,
+                        // 屏幕外 1% 透明度：肉眼不可见，但让 WPF 真正走一遍首帧渲染。
+                        Opacity = 0.01,
                     };
                     warmup = window;
                     var constructMilliseconds = stopwatch.ElapsedMilliseconds;
