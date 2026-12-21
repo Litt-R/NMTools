@@ -43,6 +43,7 @@ public sealed class UpdateEndToEndTests : IDisposable
         // 真实便携包结构：包根 + program/ + data/ + launcher。
         var (packageRoot, app) = CreatePackage("v1");
         File.WriteAllText(Path.Combine(app, "data", "input-bridge-settings.json"), "{\"user\":\"config\"}");
+        File.WriteAllText(PortableLayout.ResolvePendingUpdateMarker(app), "{}");
 
         var result = new UpdateApplier(_ => { }).Apply(ExitedProcessId(), app, CreateStagedVersion("v2"));
 
@@ -52,6 +53,8 @@ public sealed class UpdateEndToEndTests : IDisposable
         Assert.Equal(
             "{\"user\":\"config\"}",
             File.ReadAllText(Path.Combine(app, "data", "input-bridge-settings.json")));
+        // 更新成功后不能留下待办标记，否则新版本启动会再次尝试更新。
+        Assert.False(File.Exists(PortableLayout.ResolvePendingUpdateMarker(app)));
         // 包根下的启动器不能被更新过程动到。
         Assert.True(File.Exists(Path.Combine(packageRoot, PortableLayout.LauncherFileName)));
     }

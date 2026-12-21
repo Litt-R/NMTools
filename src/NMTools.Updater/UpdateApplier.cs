@@ -100,6 +100,7 @@ public sealed class UpdateApplier
             //    不删除 program/ 本身——目录被锁时删不掉，而里面的文件是可以逐个替换的。
             ClearReplaceableContent(appDirectory);
             CopyDirectory(newProgramSource, appDirectory);
+            TryDeletePendingMarker(appDirectory);
             _log("new version applied");
             return ApplyResult.Success(backupDirectory);
         }
@@ -191,6 +192,23 @@ public sealed class UpdateApplier
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+        }
+    }
+
+    private void TryDeletePendingMarker(string appDirectory)
+    {
+        try
+        {
+            var marker = PortableLayout.ResolvePendingUpdateMarker(appDirectory);
+            if (File.Exists(marker))
+            {
+                File.Delete(marker);
+                _log("pending update marker removed");
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _log($"pending marker delete failed: {exception.GetType().Name}");
         }
     }
 

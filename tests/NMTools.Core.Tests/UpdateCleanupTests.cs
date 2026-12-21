@@ -53,6 +53,7 @@ public sealed class UpdateCleanupTests : IDisposable
         Directory.CreateDirectory(backup);
         Directory.CreateDirectory(staging);
         File.WriteAllText(Path.Combine(backup, "old.txt"), "old version");
+        File.WriteAllText(PortableLayout.ResolvePendingUpdateMarker(app), "{}");
         Assert.True(UpdateCleanup.WriteVerifyMarker(app, new Version(0, 8, 0, 0)));
 
         var outcome = UpdateCleanup.RunIfUpdateCompleted(app);
@@ -60,6 +61,9 @@ public sealed class UpdateCleanupTests : IDisposable
         Assert.Equal(UpdateCleanup.Outcome.Cleaned, outcome);
         Assert.False(Directory.Exists(backup), "旧版本备份应被删除。");
         Assert.False(Directory.Exists(staging), "暂存目录应被删除。");
+        Assert.False(
+            File.Exists(PortableLayout.ResolvePendingUpdateMarker(app)),
+            "已完成的排期更新待办标记应被删除。");
         Assert.False(
             File.Exists(PortableLayout.ResolveVerifyUpdateMarker(app)),
             "确认标记应被删除。");

@@ -60,6 +60,7 @@ public static class UpdateCleanup
 
         TryDeleteDirectory(PortableLayout.ResolveBackupDirectory(appDirectory), log, "cleanup.backupDeleted");
         TryDeleteDirectory(PortableLayout.ResolveStagingDirectory(appDirectory), log, "cleanup.stagingDeleted");
+        TryDeleteFile(PortableLayout.ResolvePendingUpdateMarker(appDirectory), log, "cleanup.pendingMarkerDeleted");
         TryDeleteFile(markerPath, log, "cleanup.markerDeleted");
 
         return outcome;
