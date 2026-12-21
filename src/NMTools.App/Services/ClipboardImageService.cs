@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using NMTools.App.Infrastructure;
 using NMTools.Core;
@@ -46,20 +47,40 @@ public sealed record ClipboardImageConversionResult(
     string? ErrorCode,
     string UserMessage,
     long ElapsedMilliseconds,
-    BitmapSource? Thumbnail);
+    BitmapSource? Thumbnail,
+    int OriginalByteCount,
+    bool Compressed);
 
 /// <summary>
 /// 读取 Windows 剪贴板图片并转换为单行 Base64 Data URI。
-/// 剪贴板读取必须在 STA/UI 线程执行；PNG 编码、文件读取和 Base64 转换放到后台线程。
+/// 剪贴板读取必须在 STA/UI 线程执行；PNG/JPEG 编码、压缩、文件读取和 Base64 转换放到后台线程。
+/// 超过大小上限时先尝试缩放/转 JPEG 压缩到上限以内，仍失败才拒绝。
 /// 日志只记录格式、字节数、字符数和耗时，绝不记录图片或 Base64 内容。
 /// </summary>
 public sealed class ClipboardImageService
 {
+    private const long MaxSourceFileBytes = 64L * 1024 * 1024;
+
+    private static readonly (int MaxEdge, int Quality)[] CompressionAttempts =
+    [
+        (1600, 88),
+        (1600, 75),
+        (1280, 80),
+        (1280, 65),
+        (1024, 75),
+        (1024, 55),
+        (800, 65),
+        (640, 50),
+        (480, 40),
+        (320, 30),
+    ];
+
     private readonly IDiagnosticLog? _log;
     private readonly Func<ClipboardImageCapture> _captureClipboard;
+    private readonly int _maxImageBytes;
 
     public ClipboardImageService(IDiagnosticLog? log = null)
-        : this(log, ReadSystemClipboard)
+        : this(log, ReadSystemClipboard, ImageDataUri.MaxRawImageBytes)
     {
     }
 
@@ -67,10 +88,19 @@ public sealed class ClipboardImageService
     /// 测试专用构造：注入剪贴板读取结果，避免占用真实系统剪贴板或读写用户内容。
     /// </summary>
     public ClipboardImageService(IDiagnosticLog? log, Func<ClipboardImageCapture> captureClipboard)
+        : this(log, captureClipboard, ImageDataUri.MaxRawImageBytes)
+    {
+    }
+
+    public ClipboardImageService(
+        IDiagnosticLog? log,
+        Func<ClipboardImageCapture> captureClipboard,
+        int maxImageBytes)
     {
         ArgumentNullException.ThrowIfNull(captureClipboard);
         _log = log;
         _captureClipboard = captureClipboard;
+        _maxImageBytes = Math.Clamp(maxImageBytes, 1, ImageDataUri.MaxRawImageBytes);
     }
 
     public ClipboardImageCapture CaptureForPaste()
@@ -127,7 +157,7 @@ public sealed class ClipboardImageService
             }
 
             var outcome = await Task.Run(
-                () => BuildDataUri(capture),
+                () => BuildDataUri(capture, _maxImageBytes),
                 cancellationToken).ConfigureAwait(false);
             var result = outcome.Result;
             var elapsed = stopwatch.ElapsedMilliseconds;
@@ -143,8 +173,11 @@ public sealed class ClipboardImageService
             _log?.Info(
                 "clipboard.image.converted",
                 $"source={source} mime={result.MimeType} rawBytes={result.RawByteCount} "
+                + $"originalBytes={outcome.OriginalByteCount} compressed={outcome.Compressed} "
                 + $"encodedChars={result.EncodedCharacterCount} elapsedMs={elapsed}");
-            var userMessage = $"已添加 {MimeLabel(result.MimeType)} 图片（{FormatBytes(result.RawByteCount)}）";
+            var userMessage = outcome.Compressed
+                ? $"已压缩并添加 {MimeLabel(result.MimeType)} 图片（{FormatBytes(outcome.OriginalByteCount)} → {FormatBytes(result.RawByteCount)}）"
+                : $"已添加 {MimeLabel(result.MimeType)} 图片（{FormatBytes(result.RawByteCount)}）";
             return new ClipboardImageConversionResult(
                 Succeeded: true,
                 DataUri: result.DataUri,
@@ -154,7 +187,9 @@ public sealed class ClipboardImageService
                 ErrorCode: null,
                 UserMessage: userMessage,
                 ElapsedMilliseconds: elapsed,
-                Thumbnail: outcome.Thumbnail);
+                Thumbnail: outcome.Thumbnail,
+                OriginalByteCount: outcome.OriginalByteCount,
+                Compressed: outcome.Compressed);
         }
         catch (OperationCanceledException)
         {
@@ -171,89 +206,88 @@ public sealed class ClipboardImageService
         }
     }
 
-    private sealed record BuildOutcome(ImageDataUriResult Result, BitmapSource? Thumbnail);
+    private sealed record BuildOutcome(
+        ImageDataUriResult Result,
+        BitmapSource? Thumbnail,
+        int OriginalByteCount,
+        bool Compressed);
 
-    private static BuildOutcome BuildDataUri(ClipboardImageCapture capture)
+    private sealed record CompressedImage(byte[] Bytes, string MimeType);
+
+    private static BuildOutcome BuildDataUri(ClipboardImageCapture capture, int maxImageBytes)
     {
         switch (capture.SourceKind)
         {
             case ClipboardImageSourceKind.File:
-                return BuildFromFile(capture.FilePath);
+                return BuildFromFile(capture.FilePath, maxImageBytes);
             case ClipboardImageSourceKind.Bytes:
-                return BuildFromBytes(capture.Bytes);
+                return BuildFromBytes(capture.Bytes, maxImageBytes);
             case ClipboardImageSourceKind.Bitmap:
-                return BuildFromBitmap(capture.Bitmap);
+                return BuildFromBitmap(capture.Bitmap, maxImageBytes);
             default:
-                return new BuildOutcome(
-                    new ImageDataUriResult(false, null, string.Empty, 0, 0, "unsupportedImage"),
-                    null);
+                return FailureOutcome("unsupportedImage");
         }
     }
 
-    private static BuildOutcome BuildFromFile(string? filePath)
+    private static BuildOutcome BuildFromFile(string? filePath, int maxImageBytes)
     {
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
         {
-            return new BuildOutcome(
-                new ImageDataUriResult(false, null, string.Empty, 0, 0, "fileReadFailed"),
-                null);
+            return FailureOutcome("fileReadFailed");
         }
 
         try
         {
             var length = new FileInfo(filePath).Length;
-            if (length > ImageDataUri.MaxRawImageBytes)
+            if (length > MaxSourceFileBytes)
             {
-                return new BuildOutcome(
-                    new ImageDataUriResult(
-                        false,
-                        null,
-                        string.Empty,
-                        (int)Math.Min(length, int.MaxValue),
-                        0,
-                        ImageDataUri.ErrorTooLarge),
-                    null);
+                return FailureOutcome(
+                    ImageDataUri.ErrorTooLarge,
+                    (int)Math.Min(length, int.MaxValue));
             }
 
             var bytes = File.ReadAllBytes(filePath);
-            return BuildFromBytes(bytes);
+            return BuildFromBytes(bytes, maxImageBytes);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return new BuildOutcome(
-                new ImageDataUriResult(false, null, string.Empty, 0, 0, "fileReadFailed"),
-                null);
+            return FailureOutcome("fileReadFailed");
         }
     }
 
-    private static BuildOutcome BuildFromBytes(byte[]? bytes)
+    private static BuildOutcome BuildFromBytes(byte[]? bytes, int maxImageBytes)
     {
         var mimeType = bytes is null ? null : ImageDataUri.DetectMimeType(bytes);
         if (mimeType is null)
         {
-            return new BuildOutcome(
-                new ImageDataUriResult(
-                    false,
-                    null,
-                    string.Empty,
-                    bytes?.Length ?? 0,
-                    0,
-                    bytes is null || bytes.Length == 0 ? ImageDataUri.ErrorEmpty : ImageDataUri.ErrorUnsupportedMime),
-                null);
+            return FailureOutcome(
+                bytes is null || bytes.Length == 0
+                    ? ImageDataUri.ErrorEmpty
+                    : ImageDataUri.ErrorUnsupportedMime,
+                bytes?.Length ?? 0);
         }
 
-        var result = ImageDataUri.TryCreate(mimeType, bytes);
-        var thumbnail = result.Succeeded && bytes is not null ? TryCreateThumbnail(bytes) : null;
-        return new BuildOutcome(result, thumbnail);
+        if (bytes!.Length <= maxImageBytes)
+        {
+            var result = ImageDataUri.TryCreate(mimeType, bytes);
+            var thumbnail = result.Succeeded ? TryCreateThumbnail(bytes) : null;
+            return new BuildOutcome(result, thumbnail, bytes.Length, Compressed: false);
+        }
+
+        var decoded = TryDecodeBitmap(bytes);
+        if (decoded is null)
+        {
+            return FailureOutcome(ImageDataUri.ErrorTooLarge, bytes.Length);
+        }
+
+        return BuildCompressed(decoded, bytes.Length, maxImageBytes);
     }
 
-    private static BuildOutcome BuildFromBitmap(BitmapSource? bitmap)
+    private static BuildOutcome BuildFromBitmap(BitmapSource? bitmap, int maxImageBytes)
     {
         if (bitmap is null)
         {
-            return new BuildOutcome(
-                new ImageDataUriResult(false, null, string.Empty, 0, 0, "encodeFailed"),
-                null);
+            return FailureOutcome("encodeFailed");
         }
 
         try
@@ -262,13 +296,172 @@ public sealed class ClipboardImageService
             encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using var stream = new MemoryStream();
             encoder.Save(stream);
-            return BuildFromBytes(stream.ToArray());
+            var pngBytes = stream.ToArray();
+            if (pngBytes.Length <= maxImageBytes)
+            {
+                var result = ImageDataUri.TryCreate("image/png", pngBytes);
+                var thumbnail = result.Succeeded ? TryCreateThumbnail(pngBytes) : null;
+                return new BuildOutcome(result, thumbnail, pngBytes.Length, Compressed: false);
+            }
+
+            return BuildCompressed(bitmap, pngBytes.Length, maxImageBytes);
         }
         catch
         {
-            return new BuildOutcome(
-                new ImageDataUriResult(false, null, string.Empty, 0, 0, "encodeFailed"),
-                null);
+            return FailureOutcome("encodeFailed");
+        }
+    }
+
+    private static BuildOutcome BuildCompressed(
+        BitmapSource source,
+        int originalByteCount,
+        int maxImageBytes)
+    {
+        var compressed = TryCompressBitmap(source, maxImageBytes);
+        if (compressed is null)
+        {
+            return FailureOutcome(ImageDataUri.ErrorTooLarge, originalByteCount);
+        }
+
+        var result = ImageDataUri.TryCreate(compressed.MimeType, compressed.Bytes);
+        if (!result.Succeeded)
+        {
+            return FailureOutcome(result.ErrorCode ?? ImageDataUri.ErrorTooLarge, originalByteCount);
+        }
+
+        return new BuildOutcome(
+            result,
+            TryCreateThumbnail(compressed.Bytes),
+            originalByteCount,
+            Compressed: true);
+    }
+
+    private static CompressedImage? TryCompressBitmap(BitmapSource source, int maxImageBytes)
+    {
+        try
+        {
+            foreach (var (maxEdge, quality) in CompressionAttempts)
+            {
+                var resized = ResizeToMaxEdge(source, maxEdge);
+                var prepared = PrepareForJpeg(resized);
+                var bytes = EncodeJpeg(prepared, quality);
+                if (bytes.Length > 0 && bytes.Length <= maxImageBytes)
+                {
+                    return new CompressedImage(bytes, "image/jpeg");
+                }
+            }
+        }
+        catch
+        {
+            // 压缩失败时按未压缩结果超限处理，不抛出到 UI 线程。
+        }
+
+        return null;
+    }
+
+    private static BitmapSource ResizeToMaxEdge(BitmapSource source, int maxEdge)
+    {
+        var maxDimension = Math.Max(source.PixelWidth, source.PixelHeight);
+        if (maxDimension <= maxEdge)
+        {
+            return source;
+        }
+
+        var scale = maxEdge / (double)maxDimension;
+        var resized = new TransformedBitmap(source, new ScaleTransform(scale, scale));
+        resized.Freeze();
+        return resized;
+    }
+
+    private static BitmapSource PrepareForJpeg(BitmapSource source)
+    {
+        if (source.Format == PixelFormats.Bgr24 || source.Format == PixelFormats.Bgr32)
+        {
+            return source;
+        }
+
+        BitmapSource bgra = source.Format == PixelFormats.Bgra32
+            ? source
+            : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        var width = bgra.PixelWidth;
+        var height = bgra.PixelHeight;
+        var stride = width * 4;
+        var pixels = new byte[stride * height];
+        bgra.CopyPixels(pixels, stride, 0);
+
+        var hasAlpha = false;
+        for (var index = 3; index < pixels.Length; index += 4)
+        {
+            if (pixels[index] != 255)
+            {
+                hasAlpha = true;
+                break;
+            }
+        }
+
+        if (!hasAlpha)
+        {
+            var opaque = new FormatConvertedBitmap(bgra, PixelFormats.Bgr24, null, 0);
+            opaque.Freeze();
+            return opaque;
+        }
+
+        var opaqueStride = width * 3;
+        var opaquePixels = new byte[opaqueStride * height];
+        for (var y = 0; y < height; y++)
+        {
+            var sourceRow = y * stride;
+            var targetRow = y * opaqueStride;
+            for (var x = 0; x < width; x++)
+            {
+                var sourceIndex = sourceRow + x * 4;
+                var targetIndex = targetRow + x * 3;
+                var alpha = pixels[sourceIndex + 3];
+                var inverse = 255 - alpha;
+                opaquePixels[targetIndex] = (byte)((pixels[sourceIndex] * alpha + 255 * inverse) / 255);
+                opaquePixels[targetIndex + 1] = (byte)((pixels[sourceIndex + 1] * alpha + 255 * inverse) / 255);
+                opaquePixels[targetIndex + 2] = (byte)((pixels[sourceIndex + 2] * alpha + 255 * inverse) / 255);
+            }
+        }
+
+        var result = BitmapSource.Create(
+            width,
+            height,
+            bgra.DpiX,
+            bgra.DpiY,
+            PixelFormats.Bgr24,
+            palette: null,
+            opaquePixels,
+            opaqueStride);
+        result.Freeze();
+        return result;
+    }
+
+    private static byte[] EncodeJpeg(BitmapSource source, int quality)
+    {
+        var encoder = new JpegBitmapEncoder { QualityLevel = quality };
+        encoder.Frames.Add(BitmapFrame.Create(source));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
+    }
+
+    private static BitmapSource? TryDecodeBitmap(byte[] imageBytes)
+    {
+        try
+        {
+            using var stream = new MemoryStream(imageBytes);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = stream;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -291,6 +484,15 @@ public sealed class ClipboardImageService
             // 没有缩略图不影响 Base64 发送，界面会显示通用占位块。
             return null;
         }
+    }
+
+    private static BuildOutcome FailureOutcome(string errorCode, int rawByteCount = 0)
+    {
+        return new BuildOutcome(
+            new ImageDataUriResult(false, null, string.Empty, rawByteCount, 0, errorCode),
+            null,
+            rawByteCount,
+            Compressed: false);
     }
 
     private static ClipboardImageCapture ReadSystemClipboard()
@@ -374,7 +576,7 @@ public sealed class ClipboardImageService
     {
         var message = errorCode switch
         {
-            "tooLarge" => $"图片过大（{FormatBytes(rawByteCount)}），当前最多支持 {FormatBytes(ImageDataUri.MaxRawImageBytes)}",
+            "tooLarge" => $"图片过大（{FormatBytes(rawByteCount)}），自动压缩后仍超过限制（最多支持 {FormatBytes(ImageDataUri.MaxRawImageBytes)}）",
             ImageDataUri.ErrorEmpty => "剪贴板图片为空",
             ImageDataUri.ErrorUnsupportedMime => "不支持的图片格式",
             "clipboardBusy" => "剪贴板被占用，请稍后重试",
@@ -392,7 +594,9 @@ public sealed class ClipboardImageService
             ErrorCode: errorCode,
             UserMessage: message,
             ElapsedMilliseconds: elapsedMilliseconds,
-            Thumbnail: null);
+            Thumbnail: null,
+            OriginalByteCount: rawByteCount,
+            Compressed: false);
     }
 
     private static bool IsClipboardException(Exception exception)

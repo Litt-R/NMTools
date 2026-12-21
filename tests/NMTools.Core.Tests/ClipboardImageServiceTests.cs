@@ -149,6 +149,115 @@ public sealed class ClipboardImageServiceTests
         Assert.Contains("mime=image/png", converted);
     }
 
+    [Fact]
+    public async Task ConvertToDataUriAsync_BitmapOverLimit_CompressesToJpegUnderLimit()
+    {
+        var (bitmap, _) = CreateNoisyImageOnStaThread(128, 128);
+        var log = new FakeLog();
+        var service = new ClipboardImageService(
+            log,
+            () => ClipboardImageCapture.NoImage,
+            maxImageBytes: 8192);
+        var capture = new ClipboardImageCapture(
+            ClipboardImageCaptureStatus.Ready,
+            ClipboardImageSourceKind.Bitmap,
+            Bitmap: bitmap);
+
+        var result = await service.ConvertToDataUriAsync(capture);
+
+        Assert.True(result.Succeeded);
+        Assert.True(result.Compressed);
+        Assert.Equal("image/jpeg", result.MimeType);
+        Assert.NotNull(result.DataUri);
+        Assert.StartsWith("data:image/jpeg;base64,", result.DataUri);
+        Assert.InRange(result.RawByteCount, 1, 8192);
+        Assert.True(result.OriginalByteCount > 8192);
+        Assert.Contains("已压缩", result.UserMessage);
+        Assert.Contains("JPEG", result.UserMessage);
+        Assert.NotNull(result.Thumbnail);
+        var converted = log.Single("clipboard.image.converted");
+        Assert.Contains("mime=image/jpeg", converted);
+        Assert.Contains("compressed=True", converted);
+        Assert.Contains($"originalBytes={result.OriginalByteCount}", converted);
+    }
+
+    [Fact]
+    public async Task ConvertToDataUriAsync_BytesOverLimit_DecodesAndCompresses()
+    {
+        var (_, pngBytes) = CreateNoisyImageOnStaThread(128, 128);
+        Assert.True(pngBytes.Length > 8192);
+        var log = new FakeLog();
+        var service = new ClipboardImageService(
+            log,
+            () => ClipboardImageCapture.NoImage,
+            maxImageBytes: 8192);
+        var capture = new ClipboardImageCapture(
+            ClipboardImageCaptureStatus.Ready,
+            ClipboardImageSourceKind.Bytes,
+            Bytes: pngBytes);
+
+        var result = await service.ConvertToDataUriAsync(capture);
+
+        Assert.True(result.Succeeded);
+        Assert.True(result.Compressed);
+        Assert.Equal("image/jpeg", result.MimeType);
+        Assert.StartsWith("data:image/jpeg;base64,", result.DataUri);
+        Assert.InRange(result.RawByteCount, 1, 8192);
+        Assert.Equal(pngBytes.Length, result.OriginalByteCount);
+        var payload = Convert.FromBase64String(result.DataUri!["data:image/jpeg;base64,".Length..]);
+        Assert.Equal([0xFF, 0xD8, 0xFF], payload[..3]);
+        Assert.Contains("source=bytes", log.Single("clipboard.image.converted"));
+    }
+
+    private static (BitmapSource Bitmap, byte[] PngBytes) CreateNoisyImageOnStaThread(int width, int height)
+    {
+        BitmapSource? bitmap = null;
+        byte[]? pngBytes = null;
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var random = new Random(12345);
+                var pixels = new byte[width * height * 4];
+                random.NextBytes(pixels);
+                for (var index = 3; index < pixels.Length; index += 4)
+                {
+                    pixels[index] = 255;
+                }
+
+                bitmap = BitmapSource.Create(
+                    width,
+                    height,
+                    96,
+                    96,
+                    PixelFormats.Bgra32,
+                    palette: null,
+                    pixels,
+                    stride: width * 4);
+                bitmap.Freeze();
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                using var stream = new MemoryStream();
+                encoder.Save(stream);
+                pngBytes = stream.ToArray();
+            }
+            catch (Exception exception)
+            {
+                error = exception;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (error is not null)
+        {
+            throw error;
+        }
+
+        return (bitmap!, pngBytes!);
+    }
+
     private static BitmapSource CreateFrozenBitmapOnStaThread()
     {
         BitmapSource? bitmap = null;

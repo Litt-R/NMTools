@@ -16,8 +16,8 @@ public sealed record ImageDataUriResult(
 
 public static class ImageDataUri
 {
-    public const int MaxRawImageBytes = 1024 * 1024;
-    public const int MaxEncodedCharacters = 1_500_000;
+    public const int MaxRawImageBytes = 5 * 1024 * 1024;
+    public const int MaxEncodedCharacters = 7_000_000;
     public const string ErrorEmpty = "empty";
     public const string ErrorTooLarge = "tooLarge";
     public const string ErrorUnsupportedMime = "unsupportedMime";
