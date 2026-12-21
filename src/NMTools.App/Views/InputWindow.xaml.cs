@@ -14,6 +14,16 @@ using WpfTextBlock = System.Windows.Controls.TextBlock;
 
 namespace NMTools.App.Views;
 
+/// <summary>
+/// Esc 取消时暂存在内存里的图片附件快照。只在当前进程内保留，不写磁盘、日志或诊断包。
+/// </summary>
+public sealed record InputImageDraft(
+    string DataUri,
+    string MimeType,
+    int RawByteCount,
+    string UserMessage,
+    System.Windows.Media.Imaging.BitmapSource? Thumbnail);
+
 public partial class InputWindow : Window
 {
     private const double BubbleGap = 10;
@@ -67,7 +77,8 @@ public partial class InputWindow : Window
         IDiagnosticLog? log = null,
         long triggerTimestamp = 0,
         bool isPrewarm = false,
-        ClipboardImageService? clipboardImageService = null)
+        ClipboardImageService? clipboardImageService = null,
+        IReadOnlyList<InputImageDraft>? initialImages = null)
     {
         _bubbleAnchorPosition = bubbleAnchorPosition;
         _pasteBindings = pasteBindings ?? new PasteShortcutBindings();
@@ -96,6 +107,12 @@ public partial class InputWindow : Window
             TipText.Text = _tips[_tipIndex];
             TipText.Foreground = DefaultTipBrush;
         }
+
+        if (initialImages is { Count: > 0 })
+        {
+            RestoreImageDrafts(initialImages);
+        }
+
         _tipTimer = new DispatcherTimer { Interval = TipRotateInterval };
         _tipTimer.Tick += OnTipTimerTick;
         SourceInitialized += OnBubbleSourceInitialized;
@@ -134,9 +151,15 @@ public partial class InputWindow : Window
 
     /// <summary>
     /// 真正提交给远程的文本：用户输入 + 已添加图片的单行 Data URI。
-    /// EnteredText 仍只返回输入框文字，供取消时保存草稿，不把图片编码写进草稿。
+    /// EnteredText 只返回输入框文字；取消时图片以独立的内存草稿由 RemainingImageDrafts 返回。
     /// </summary>
     public string SubmissionText { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// 气泡关闭瞬间仍保留的图片附件快照，供调用方在 Esc 取消时暂存到内存。
+    /// 成功提交时调用方应丢弃；不写磁盘、日志或诊断包。
+    /// </summary>
+    public IReadOnlyList<InputImageDraft> RemainingImageDrafts { get; private set; } = [];
 
     public bool WasSubmitted { get; private set; }
 
@@ -239,6 +262,15 @@ public partial class InputWindow : Window
         Closing -= OnClosing;
         PreviewKeyDown -= OnPreviewKeyDown;
         SizeChanged -= OnSizeChanged;
+        RemainingImageDrafts = _attachments
+            .Where(item => !item.IsRemoved && !string.IsNullOrEmpty(item.DataUri))
+            .Select(item => new InputImageDraft(
+                item.DataUri!,
+                item.MimeType,
+                item.RawByteCount,
+                item.UserMessage,
+                item.Thumbnail))
+            .ToArray();
         foreach (var item in _attachments.ToArray())
         {
             DetachAttachmentEvents(item);
@@ -446,10 +478,17 @@ public partial class InputWindow : Window
 
     private void ApplyAttachmentReady(ImageAttachment item, ClipboardImageConversionResult result)
     {
+        item.Thumbnail = result.Thumbnail;
+        item.UserMessage = result.UserMessage;
+        ApplyAttachmentVisual(item);
+    }
+
+    private void ApplyAttachmentVisual(ImageAttachment item)
+    {
         item.StatusOverlay.Visibility = Visibility.Collapsed;
-        if (result.Thumbnail is not null)
+        if (item.Thumbnail is not null)
         {
-            var brush = new System.Windows.Media.ImageBrush(result.Thumbnail)
+            var brush = new System.Windows.Media.ImageBrush(item.Thumbnail)
             {
                 Stretch = System.Windows.Media.Stretch.UniformToFill,
             };
@@ -459,13 +498,56 @@ public partial class InputWindow : Window
         }
         else
         {
-            var slash = result.MimeType.IndexOf('/');
-            item.PlaceholderText.Text = slash >= 0 && slash < result.MimeType.Length - 1
-                ? result.MimeType[(slash + 1)..].ToUpperInvariant()
+            var slash = item.MimeType.IndexOf('/');
+            item.PlaceholderText.Text = slash >= 0 && slash < item.MimeType.Length - 1
+                ? item.MimeType[(slash + 1)..].ToUpperInvariant()
                 : "IMG";
         }
 
-        item.Card.ToolTip = result.UserMessage;
+        item.Card.ToolTip = item.UserMessage;
+    }
+
+    private void RestoreImageDrafts(IReadOnlyList<InputImageDraft> drafts)
+    {
+        foreach (var draft in drafts.Take(MaxImageAttachments))
+        {
+            if (string.IsNullOrEmpty(draft.DataUri))
+            {
+                continue;
+            }
+
+            var item = new ImageAttachment
+            {
+                DataUri = draft.DataUri,
+                MimeType = draft.MimeType,
+                RawByteCount = draft.RawByteCount,
+                UserMessage = draft.UserMessage,
+                Thumbnail = draft.Thumbnail,
+            };
+            CreateAttachmentCard(item);
+            ApplyAttachmentVisual(item);
+            _attachments.Add(item);
+            AttachmentsPanel.Children.Add(item.Card);
+        }
+
+        if (_attachments.Count == 0)
+        {
+            return;
+        }
+
+        AttachmentsScrollViewer.Visibility = Visibility.Visible;
+        if (string.IsNullOrEmpty(InputTextBox.Text))
+        {
+            _placeholderNoticeActive = true;
+            PlaceholderText.Text = $"↺ 已保留上次未发送的 {_attachments.Count} 张图片，可直接发送";
+            PlaceholderText.Foreground = RestoredDraftTipBrush;
+        }
+        else
+        {
+            _showingRestoredDraftTip = true;
+            TipText.Text = $"↺ 已保留上次未发送的内容（含 {_attachments.Count} 张图片）";
+            TipText.Foreground = RestoredDraftTipBrush;
+        }
     }
 
     private void OnAttachmentMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
@@ -878,6 +960,10 @@ public partial class InputWindow : Window
 
         public int RawByteCount { get; set; }
 
+        public string UserMessage { get; set; } = string.Empty;
+
+        public System.Windows.Media.Imaging.BitmapSource? Thumbnail { get; set; }
+
         public bool IsRemoved { get; private set; }
 
         public WpfBorder Card { get; set; } = null!;
@@ -895,6 +981,8 @@ public partial class InputWindow : Window
             Capture = null;
             MimeType = string.Empty;
             RawByteCount = 0;
+            UserMessage = string.Empty;
+            Thumbnail = null;
             if (!_cancellationDisposed)
             {
                 try

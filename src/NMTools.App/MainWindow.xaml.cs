@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private string? _lastSubmittedText;
     private PasteShortcutAction? _lastSubmittedPasteAction;
     private string? _unsentDraftText;
+    private IReadOnlyList<InputImageDraft> _unsentDraftImages = [];
     private int _inputFlowActive;
     private int _retryQueued;
     private int _retryAttempt;
@@ -917,7 +918,8 @@ public partial class MainWindow : Window
             initialText,
             _options.EnableVisualEffects,
             _log,
-            triggerTimestamp)
+            triggerTimestamp,
+            initialImages: _unsentDraftImages)
         {
             ShowActivated = true,
         };
@@ -949,15 +951,17 @@ public partial class MainWindow : Window
 
         if (result != true || string.IsNullOrEmpty(inputWindow.SubmissionText))
         {
-            // 用户按 Esc 取消时，若输入框已有文字则暂存于内存，下次唤起气泡自动恢复；
-            // 若用户已把输入框清空再按 Esc，则同步清空暂存草稿。图片附件不进入草稿。
+            // 用户按 Esc 取消时，输入框文字和仍保留的图片附件暂存于内存，下次唤起气泡自动恢复；
+            // 两者都为空时草稿为空。图片草稿只在当前进程内保留，不写磁盘、日志或诊断包。
             _unsentDraftText = string.IsNullOrEmpty(inputWindow.EnteredText)
                 ? null
                 : inputWindow.EnteredText;
+            _unsentDraftImages = inputWindow.RemainingImageDrafts;
             return null;
         }
 
         _unsentDraftText = null;
+        _unsentDraftImages = [];
         var submittedText = inputWindow.SubmissionText;
         var selectedAction = inputWindow.SelectedPasteAction ?? PasteShortcutAction.Enter;
         _lastSubmittedTarget = target;
