@@ -22,6 +22,7 @@ output/
 
 # Local-only design and planning documents
 docs/
+AGENTS.md
 
 # Runtime data: user settings, drafts and diagnostic logs are never source
 data/
