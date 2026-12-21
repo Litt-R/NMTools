@@ -22,6 +22,7 @@
         SnapsToDevicePixels="True"
         TextOptions.TextFormattingMode="Display"
         TextOptions.TextRenderingMode="ClearType"
+        ContextMenuService.IsEnabled="False"
         PreviewMouseLeftButtonDown="OnPreviewMouseLeftButtonDown">
     <Window.Resources>
         <Style x:Key="AttachmentRemoveButtonStyle" TargetType="Button">
@@ -115,6 +116,8 @@
                 <TextBox x:Name="InputTextBox"
                          Grid.Row="1"
                          Padding="0"
+                         ContextMenu="{x:Null}"
+                         ContextMenuService.IsEnabled="False"
                          AcceptsReturn="True"
                          Background="Transparent"
                          BorderThickness="0"
