@@ -31,7 +31,9 @@ public partial class InputWindow : Window
     private const double WindowVisualMargin = 8;
     private const double MaxBubbleHeight = 420;
     private const int LogicalDpi = 96;
-    private const int MaxImageAttachments = 12;
+    // NX 剪贴板单次粘贴上限约 1 MiB 字符，多张图片合并提交会超过限制；
+    // 暂时只允许一张图片，第二张明确拒绝，后续实现总预算分配后再放开。
+    private const int MaxImageAttachments = 1;
     private const double AttachmentThumbnailSize = 56;
     private static readonly TimeSpan TipRotateInterval = TimeSpan.FromSeconds(12);
     private static readonly Duration TipFadeDuration = new(TimeSpan.FromMilliseconds(250));
@@ -340,7 +342,7 @@ public partial class InputWindow : Window
 
         if (_attachments.Count >= MaxImageAttachments)
         {
-            ShowBubbleNotice($"最多添加 {MaxImageAttachments} 张图片", isError: true);
+            ShowBubbleNotice("一次只能添加 1 张图片，请先移除当前图片", isError: true);
             return;
         }
 
