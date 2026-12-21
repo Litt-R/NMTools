@@ -23,7 +23,7 @@ Windows 本地输入桥接工具：在 NoMachine 远程 Linux 会话里，用 Wi
 
 ## 获取
 
-当前只提供源码构建，尚未发布正式版本。
+可从 GitHub Releases 下载便携包，或自行构建。
 
 自行构建需要 Windows 10/11、.NET 8 SDK，以及用于实际使用的 NoMachine Windows 客户端。
 
@@ -66,12 +66,6 @@ UI 自动化测试依赖 FlaUI，需要通过 `NMTOOLS_APP_PATH` 显式指定应
 | `tests/NMTools.UIAutomation.Tests/` | 桌面 UI 自动化测试（FlaUI） |
 | `scripts/` | 验证与发布脚本 |
 
-## 文档
-
-- [`AGENTS.md`](AGENTS.md)：代码贡献与 agent 协作约定
-
-架构说明、开发路线、技术决策记录（ADR）和版本变更不随源码分发，在本地开发副本的 `docs/` 目录中维护。
-
 ## 已知限制
 
 - 需要 NoMachine 允许 Windows 到远程会话的剪贴板同步
@@ -81,4 +75,4 @@ UI 自动化测试依赖 FlaUI，需要通过 `NMTOOLS_APP_PATH` 显式指定应
 
 ## 隐私
 
-不记录输入文本、剪贴板内容或远程主机凭据。诊断日志只写 `program\data\`，不包含你输入的内容。
+不记录输入文本、剪贴板内容或远程主机凭据。设置保存在 `program\data\`，诊断日志保存在 `program\logs\`，不包含你输入的内容。
