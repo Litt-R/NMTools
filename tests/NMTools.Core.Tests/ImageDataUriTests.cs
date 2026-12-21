@@ -60,6 +60,20 @@ public sealed class ImageDataUriTests
     }
 
     [Fact]
+    public void TryCreate_BytesOverEncodedLimitButUnderRawLimit_ReturnsTooLargeError()
+    {
+        // 5 MB raw limit is much larger than the 1 MiB Data URI character budget,
+        // so the encoded-character cap must reject before building the full string.
+        var bytes = new byte[ImageDataUri.MaxEncodedCharacters];
+
+        var result = ImageDataUri.TryCreate("image/png", bytes);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(ImageDataUri.ErrorTooLarge, result.ErrorCode);
+        Assert.Null(result.DataUri);
+    }
+
+    [Fact]
     public void TryCreate_UnsupportedMime_ReturnsUnsupportedError()
     {
         var result = ImageDataUri.TryCreate("text/plain", PngBytes);

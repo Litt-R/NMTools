@@ -157,7 +157,7 @@ public sealed class ClipboardImageServiceTests
         var service = new ClipboardImageService(
             log,
             () => ClipboardImageCapture.NoImage,
-            maxImageBytes: 8192);
+            maxEncodedCharacters: 12_000);
         var capture = new ClipboardImageCapture(
             ClipboardImageCaptureStatus.Ready,
             ClipboardImageSourceKind.Bitmap,
@@ -170,7 +170,8 @@ public sealed class ClipboardImageServiceTests
         Assert.Equal("image/jpeg", result.MimeType);
         Assert.NotNull(result.DataUri);
         Assert.StartsWith("data:image/jpeg;base64,", result.DataUri);
-        Assert.InRange(result.RawByteCount, 1, 8192);
+        Assert.InRange(result.EncodedCharacterCount, 1, 12_000);
+        Assert.Equal(result.DataUri!.Length, result.EncodedCharacterCount);
         Assert.True(result.OriginalByteCount > 8192);
         Assert.Contains("已压缩", result.UserMessage);
         Assert.Contains("JPEG", result.UserMessage);
@@ -190,7 +191,7 @@ public sealed class ClipboardImageServiceTests
         var service = new ClipboardImageService(
             log,
             () => ClipboardImageCapture.NoImage,
-            maxImageBytes: 8192);
+            maxEncodedCharacters: 12_000);
         var capture = new ClipboardImageCapture(
             ClipboardImageCaptureStatus.Ready,
             ClipboardImageSourceKind.Bytes,
@@ -202,7 +203,8 @@ public sealed class ClipboardImageServiceTests
         Assert.True(result.Compressed);
         Assert.Equal("image/jpeg", result.MimeType);
         Assert.StartsWith("data:image/jpeg;base64,", result.DataUri);
-        Assert.InRange(result.RawByteCount, 1, 8192);
+        Assert.InRange(result.EncodedCharacterCount, 1, 12_000);
+        Assert.Equal(result.DataUri!.Length, result.EncodedCharacterCount);
         Assert.Equal(pngBytes.Length, result.OriginalByteCount);
         var payload = Convert.FromBase64String(result.DataUri!["data:image/jpeg;base64,".Length..]);
         Assert.Equal([0xFF, 0xD8, 0xFF], payload[..3]);

@@ -17,7 +17,12 @@ public sealed record ImageDataUriResult(
 public static class ImageDataUri
 {
     public const int MaxRawImageBytes = 5 * 1024 * 1024;
-    public const int MaxEncodedCharacters = 7_000_000;
+
+    /// <summary>
+    /// NoMachine/NX 剪贴板对单次粘贴文本的上限约为 1 MiB 字符；标准 Data URI
+    /// 由 22 字符前缀加 4 的倍数个 Base64 字符组成，因此 1 MiB 以内最大可取 1,048,574。
+    /// </summary>
+    public const int MaxEncodedCharacters = 1_048_574;
     public const string ErrorEmpty = "empty";
     public const string ErrorTooLarge = "tooLarge";
     public const string ErrorUnsupportedMime = "unsupportedMime";
@@ -41,12 +46,15 @@ public static class ImageDataUri
             return Failure(ErrorTooLarge, normalizedMimeType, rawByteCount);
         }
 
-        var base64 = Convert.ToBase64String(imageBytes);
-        var dataUri = $"data:{normalizedMimeType};base64,{base64}";
-        if (dataUri.Length > MaxEncodedCharacters)
+        var prefixLength = 5 + normalizedMimeType.Length + 8; // "data:" + mime + ";base64,"
+        var estimatedBase64Length = ((imageBytes.Length + 2) / 3) * 4;
+        if (prefixLength + estimatedBase64Length > MaxEncodedCharacters)
         {
             return Failure(ErrorTooLarge, normalizedMimeType, rawByteCount);
         }
+
+        var base64 = Convert.ToBase64String(imageBytes);
+        var dataUri = $"data:{normalizedMimeType};base64,{base64}";
 
         return new ImageDataUriResult(
             Succeeded: true,
