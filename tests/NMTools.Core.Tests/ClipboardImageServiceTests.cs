@@ -183,6 +183,50 @@ public sealed class ClipboardImageServiceTests
     }
 
     [Fact]
+    public async Task ConvertToDataUriAsync_BudgetOverride_CompressesWithinRemainingTextBudget()
+    {
+        var (bitmap, _) = CreateNoisyImageOnStaThread(128, 128);
+        var log = new FakeLog();
+        var service = new ClipboardImageService(log, () => ClipboardImageCapture.NoImage);
+        var capture = new ClipboardImageCapture(
+            ClipboardImageCaptureStatus.Ready,
+            ClipboardImageSourceKind.Bitmap,
+            Bitmap: bitmap);
+
+        var result = await service.ConvertToDataUriAsync(
+            capture,
+            cancellationToken: default,
+            maxEncodedCharacters: 12_000);
+
+        Assert.True(result.Succeeded);
+        Assert.True(result.Compressed);
+        Assert.Equal("image/jpeg", result.MimeType);
+        Assert.InRange(result.EncodedCharacterCount, 1, 12_000);
+        Assert.Equal(result.DataUri!.Length, result.EncodedCharacterCount);
+    }
+
+    [Fact]
+    public async Task ConvertToDataUriAsync_TooSmallBudget_ReturnsTooLargeWithEffectiveLimit()
+    {
+        var (bitmap, _) = CreateNoisyImageOnStaThread(128, 128);
+        var log = new FakeLog();
+        var service = new ClipboardImageService(log, () => ClipboardImageCapture.NoImage);
+        var capture = new ClipboardImageCapture(
+            ClipboardImageCaptureStatus.Ready,
+            ClipboardImageSourceKind.Bitmap,
+            Bitmap: bitmap);
+
+        var result = await service.ConvertToDataUriAsync(
+            capture,
+            cancellationToken: default,
+            maxEncodedCharacters: 20);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(ImageDataUri.ErrorTooLarge, result.ErrorCode);
+        Assert.Contains("20 字符", result.UserMessage);
+    }
+
+    [Fact]
     public async Task ConvertToDataUriAsync_BytesOverLimit_DecodesAndCompresses()
     {
         var (_, pngBytes) = CreateNoisyImageOnStaThread(128, 128);

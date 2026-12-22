@@ -116,6 +116,16 @@ public sealed class UpdateCleanupTests : IDisposable
     }
 
     [Fact]
+    public void HasCompletedUpdateMarker_ReflectsVerifyMarkerPresence()
+    {
+        var (package, app) = CreatePackage();
+
+        Assert.False(UpdateCleanup.HasCompletedUpdateMarker(app));
+        Assert.True(UpdateCleanup.WriteVerifyMarker(app, new Version(0, 8, 0, 0)));
+        Assert.True(UpdateCleanup.HasCompletedUpdateMarker(app));
+    }
+
+    [Fact]
     public void WriteVerifyMarker_RecordsVersion()
     {
         var (package, app) = CreatePackage();

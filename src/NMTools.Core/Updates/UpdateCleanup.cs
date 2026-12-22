@@ -30,6 +30,12 @@ public static class UpdateCleanup
     /// </summary>
     /// <param name="appDirectory">当前 <c>program/</c> 目录。</param>
     /// <param name="log">可选的日志回调。</param>
+    public static bool HasCompletedUpdateMarker(string appDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(appDirectory);
+        return File.Exists(PortableLayout.ResolveVerifyUpdateMarker(appDirectory));
+    }
+
     public static Outcome RunIfUpdateCompleted(string appDirectory, Action<string>? log = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDirectory);

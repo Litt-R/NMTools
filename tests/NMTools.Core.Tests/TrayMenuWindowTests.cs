@@ -11,6 +11,7 @@ namespace NMTools.Core.Tests;
 /// <c>OnDeactivated</c> 再次调用 <c>Close()</c>，WPF 抛出“窗口关闭期间无法调用 Close”，
 /// 用户看到“NMTools - 界面错误”弹窗。这里在专用 STA 线程创建真实窗口，不触碰用户桌面上的其他窗口。
 /// </summary>
+[Collection("WpfWindowTests")]
 public sealed class TrayMenuWindowTests
 {
     [Fact]
@@ -96,6 +97,10 @@ public sealed class TrayMenuWindowTests
         if (!app.Resources.Contains("AppFont"))
         {
             app.Resources["AppFont"] = new System.Windows.Media.FontFamily("Segoe UI");
+        }
+
+        if (!app.Resources.Contains("TrayMenuButtonStyle"))
+        {
             app.Resources["TrayMenuButtonStyle"] = new Style(typeof(System.Windows.Controls.Button));
         }
     }

@@ -162,7 +162,7 @@ public partial class App : System.Windows.Application
         // 更新器替换成功后会写下 .update-verify。此时本次启动已经是新版本，
         // 旧版本留下的 .update-pending 必须清掉，否则会再次启动更新器并撞上
         // 已存在的 program.old，报 StaleBackup 后无法正常启动。
-        if (File.Exists(PortableLayout.ResolveVerifyUpdateMarker(appDirectory)))
+        if (UpdateCleanup.HasCompletedUpdateMarker(appDirectory))
         {
             PendingUpdateStore.Clear(appDirectory);
             _diagnosticLog?.Info(
