@@ -24,6 +24,9 @@ output/
 docs/
 AGENTS.md
 
+# Local manual verification assets and checklists
+manual-verification/
+
 # Runtime data: user settings, drafts and diagnostic logs are never source
 data/
 program/data/
