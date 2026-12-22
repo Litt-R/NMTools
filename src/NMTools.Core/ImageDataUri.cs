@@ -19,10 +19,9 @@ public static class ImageDataUri
     public const int MaxRawImageBytes = 5 * 1024 * 1024;
 
     /// <summary>
-    /// NoMachine/NX 剪贴板对单次粘贴文本的上限约为 1 MiB 字符；标准 Data URI
-    /// 由 22 字符前缀加 4 的倍数个 Base64 字符组成，因此 1 MiB 以内最大可取 1,048,574。
+    /// NX 剪贴板单次粘贴文本总预算，详见 <see cref="ClipboardTextBudget"/>。
     /// </summary>
-    public const int MaxEncodedCharacters = 1_048_574;
+    public const int MaxEncodedCharacters = ClipboardTextBudget.MaxCharacters;
     public const string ErrorEmpty = "empty";
     public const string ErrorTooLarge = "tooLarge";
     public const string ErrorUnsupportedMime = "unsupportedMime";

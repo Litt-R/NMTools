@@ -11,9 +11,10 @@ public sealed class SettingsSchemaTests
     [InlineData(6, true)]
     [InlineData(7, true)]
     [InlineData(8, true)]
+    [InlineData(9, true)]
     [InlineData(0, false)]
     [InlineData(-1, false)]
-    [InlineData(9, false)]
+    [InlineData(10, false)]
     [InlineData(99, false)]
     public void IsSupported_OnlyAcceptsVersionsWithinRange(int version, bool expected)
     {
@@ -70,6 +71,14 @@ public sealed class SettingsSchemaTests
     public void CurrentVersion_MatchesStoreFormat()
     {
         // 防回归：Store 保存时写入的就是这个常量。改结构时忘了同步会让旧文件被判为"来自未来版本"。
-        Assert.Equal(8, SettingsSchema.CurrentVersion);
+        Assert.Equal(9, SettingsSchema.CurrentVersion);
+    }
+
+    [Theory]
+    [InlineData(8, false)]
+    [InlineData(9, true)]
+    public void HasClipboardTextBudget_StartsAtVersion9(int version, bool expected)
+    {
+        Assert.Equal(expected, SettingsSchema.HasClipboardTextBudget(version));
     }
 }

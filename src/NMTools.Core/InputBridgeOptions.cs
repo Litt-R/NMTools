@@ -35,7 +35,9 @@ public sealed record InputBridgeOptions
     /// </summary>
     public PasteShortcutBindings PasteBindings { get; init; } = new();
 
-    public int MaxInputLength { get; init; } = 100_000;
+    public const int DefaultMaxInputLength = ClipboardTextBudget.MaxCharacters;
+
+    public int MaxInputLength { get; init; } = DefaultMaxInputLength;
 
     public TimeSpan PasteDelay { get; init; } = TimeSpan.FromMilliseconds(50);
 

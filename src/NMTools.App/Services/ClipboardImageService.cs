@@ -117,16 +117,21 @@ public sealed class ClipboardImageService
 
     public async Task<ClipboardImageConversionResult> ConvertToDataUriAsync(
         ClipboardImageCapture capture,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? maxEncodedCharacters = null)
     {
         ArgumentNullException.ThrowIfNull(capture);
         var stopwatch = Stopwatch.StartNew();
         var source = SourceLabel(capture);
+        var effectiveMaxEncodedCharacters = Math.Clamp(
+            maxEncodedCharacters ?? _maxEncodedCharacters,
+            1,
+            _maxEncodedCharacters);
 
         if (capture.Status == ClipboardImageCaptureStatus.Failed)
         {
             var errorCode = capture.ErrorCode ?? "clipboardReadFailed";
-            var failed = BuildFailure(errorCode, 0, 0, stopwatch.ElapsedMilliseconds);
+            var failed = BuildFailure(errorCode, 0, 0, stopwatch.ElapsedMilliseconds, effectiveMaxEncodedCharacters);
             _log?.Warn(
                 "clipboard.image.failed",
                 $"source={source} reason={errorCode} rawBytes=0 elapsedMs={failed.ElapsedMilliseconds}");
@@ -135,7 +140,7 @@ public sealed class ClipboardImageService
 
         if (capture.Status != ClipboardImageCaptureStatus.Ready)
         {
-            return BuildFailure("unsupportedImage", 0, 0, stopwatch.ElapsedMilliseconds);
+            return BuildFailure("unsupportedImage", 0, 0, stopwatch.ElapsedMilliseconds, effectiveMaxEncodedCharacters);
         }
 
         try
@@ -147,7 +152,7 @@ public sealed class ClipboardImageService
             }
 
             var outcome = await Task.Run(
-                () => BuildDataUri(capture, _maxEncodedCharacters),
+                () => BuildDataUri(capture, effectiveMaxEncodedCharacters),
                 cancellationToken).ConfigureAwait(false);
             var result = outcome.Result;
             var elapsed = stopwatch.ElapsedMilliseconds;
@@ -157,7 +162,7 @@ public sealed class ClipboardImageService
                 _log?.Warn(
                     "clipboard.image.failed",
                     $"source={source} reason={errorCode} rawBytes={result.RawByteCount} elapsedMs={elapsed}");
-                return BuildFailure(errorCode, result.RawByteCount, 0, elapsed);
+                return BuildFailure(errorCode, result.RawByteCount, 0, elapsed, effectiveMaxEncodedCharacters);
             }
 
             _log?.Info(
@@ -192,7 +197,12 @@ public sealed class ClipboardImageService
                 "clipboard.image.failed",
                 $"source={source} reason=encodeFailed error={exception.GetType().Name} "
                 + $"hr=0x{exception.HResult:X8} elapsedMs={stopwatch.ElapsedMilliseconds}");
-            return BuildFailure("encodeFailed", 0, 0, stopwatch.ElapsedMilliseconds);
+            return BuildFailure(
+                "encodeFailed",
+                0,
+                0,
+                stopwatch.ElapsedMilliseconds,
+                effectiveMaxEncodedCharacters);
         }
     }
 
@@ -710,11 +720,12 @@ public sealed class ClipboardImageService
         string errorCode,
         int rawByteCount,
         int encodedCharacterCount,
-        long elapsedMilliseconds)
+        long elapsedMilliseconds,
+        int maxEncodedCharacters)
     {
         var message = errorCode switch
         {
-            "tooLarge" => $"图片过大（{FormatBytes(rawByteCount)}），自动压缩后仍超过限制（Data URI 最多支持 {ImageDataUri.MaxEncodedCharacters} 字符）",
+            "tooLarge" => $"图片过大（{FormatBytes(rawByteCount)}），自动压缩后仍超过限制（Data URI 最多支持 {maxEncodedCharacters} 字符）",
             ImageDataUri.ErrorEmpty => "剪贴板图片为空",
             ImageDataUri.ErrorUnsupportedMime => "不支持的图片格式",
             "clipboardBusy" => "剪贴板被占用，请稍后重试",

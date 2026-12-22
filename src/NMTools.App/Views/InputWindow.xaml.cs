@@ -55,6 +55,7 @@ public partial class InputWindow : Window
     private bool _showingStatusTip;
     private bool _placeholderNoticeActive;
     private bool _isSubmitting;
+    private int _attachmentConversionsInProgress;
     private bool _isClosed;
     private readonly List<ImageAttachment> _attachments = [];
     private readonly ScreenPosition _bubbleAnchorPosition;
@@ -73,7 +74,7 @@ public partial class InputWindow : Window
     public InputWindow(
         ScreenPosition bubbleAnchorPosition,
         PasteShortcutBindings? pasteBindings = null,
-        int maxInputLength = 100_000,
+        int maxInputLength = InputBridgeOptions.DefaultMaxInputLength,
         string? initialText = null,
         bool enableAnimations = true,
         IDiagnosticLog? log = null,
@@ -84,7 +85,7 @@ public partial class InputWindow : Window
     {
         _bubbleAnchorPosition = bubbleAnchorPosition;
         _pasteBindings = pasteBindings ?? new PasteShortcutBindings();
-        _maxInputLength = Math.Clamp(maxInputLength, 1, 1_000_000);
+        _maxInputLength = Math.Clamp(maxInputLength, 1, ClipboardTextBudget.MaxCharacters);
         _enableAnimations = enableAnimations;
         _log = log;
         _triggerTimestamp = triggerTimestamp;
@@ -123,6 +124,7 @@ public partial class InputWindow : Window
         Closing += OnClosing;
         PreviewKeyDown += OnPreviewKeyDown;
         SizeChanged += OnSizeChanged;
+        UpdateInputLengthConstraints();
     }
 
     private void LogBubbleStep(string step)
@@ -346,12 +348,25 @@ public partial class InputWindow : Window
             return;
         }
 
-        var item = new ImageAttachment { Capture = capture };
+        var imageBudget = ClipboardTextBudget.GetImageCharacterBudget(InputTextBox.Text.Length);
+        if (imageBudget < 64)
+        {
+            ShowBubbleNotice("当前文字已接近 1 MiB 字符上限，无法再添加图片，请缩短文字", isError: true);
+            return;
+        }
+
+        var item = new ImageAttachment
+        {
+            Capture = capture,
+            EncodedCharacterBudget = imageBudget,
+        };
         CreateAttachmentCard(item);
         _attachments.Add(item);
         AttachmentsPanel.Children.Add(item.Card);
         AttachmentsScrollViewer.Visibility = Visibility.Visible;
         ShowBubbleNotice("正在转换图片为 Base64…", isError: false);
+        _attachmentConversionsInProgress++;
+        UpdateInputLengthConstraints();
         RequestBubblePosition();
         Dispatcher.BeginInvoke(
             DispatcherPriority.Loaded,
@@ -363,7 +378,10 @@ public partial class InputWindow : Window
     {
         try
         {
-            var result = await _clipboardImageService.ConvertToDataUriAsync(capture, item.Cancellation.Token);
+            var result = await _clipboardImageService.ConvertToDataUriAsync(
+                capture,
+                item.Cancellation.Token,
+                item.EncodedCharacterBudget);
             if (item.IsRemoved || _isClosed)
             {
                 return;
@@ -371,8 +389,12 @@ public partial class InputWindow : Window
 
             if (!result.Succeeded || string.IsNullOrEmpty(result.DataUri))
             {
+                var failureMessage = result.ErrorCode == ImageDataUri.ErrorTooLarge
+                    && item.EncodedCharacterBudget < ClipboardTextBudget.MaxCharacters
+                        ? "当前文字较长，图片无法压缩到剩余 1 MiB 字符额度内，请缩短文字后重试"
+                        : result.UserMessage;
                 RemoveAttachment(item, resetPlaceholder: false);
-                ShowBubbleNotice(result.UserMessage, isError: true);
+                ShowBubbleNotice(failureMessage, isError: true);
                 return;
             }
 
@@ -406,6 +428,11 @@ public partial class InputWindow : Window
         {
             item.Capture = null;
             item.DisposeCancellation();
+            _attachmentConversionsInProgress = Math.Max(0, _attachmentConversionsInProgress - 1);
+            if (!_isClosed)
+            {
+                UpdateInputLengthConstraints();
+            }
         }
     }
 
@@ -609,6 +636,7 @@ public partial class InputWindow : Window
         }
 
         _log?.Info("clipboard.image.removed", $"remaining={_attachments.Count}");
+        UpdateInputLengthConstraints();
         RequestBubblePosition();
     }
 
@@ -720,7 +748,7 @@ public partial class InputWindow : Window
         }
 
         _isSubmitting = true;
-        var originalIsReadOnly = InputTextBox.IsReadOnly;
+        UpdateInputLengthConstraints();
         try
         {
             if (_attachments.Any(item => !item.IsRemoved && string.IsNullOrEmpty(item.DataUri)))
@@ -728,7 +756,6 @@ public partial class InputWindow : Window
                 ShowBubbleNotice("正在转换图片为 Base64…", isError: false);
             }
 
-            InputTextBox.IsReadOnly = true;
             var tasks = _attachments
                 .Select(item => item.ConversionTask)
                 .Where(task => task is not null)
@@ -754,7 +781,16 @@ public partial class InputWindow : Window
                 return;
             }
 
-            SubmissionText = SubmissionTextComposer.Compose(text, dataUris);
+            var submissionText = SubmissionTextComposer.Compose(text, dataUris);
+            if (submissionText.Length > ClipboardTextBudget.MaxCharacters)
+            {
+                ShowBubbleNotice(
+                    $"文字和图片合计超过 {ClipboardTextBudget.MaxCharacters} 字符上限，请缩短文字或移除图片",
+                    isError: true);
+                return;
+            }
+
+            SubmissionText = submissionText;
             SelectedPasteAction = action;
             WasSubmitted = true;
             DialogResult = true;
@@ -778,9 +814,26 @@ public partial class InputWindow : Window
             _isSubmitting = false;
             if (!_isClosed)
             {
-                InputTextBox.IsReadOnly = originalIsReadOnly;
+                UpdateInputLengthConstraints();
             }
         }
+    }
+
+    private void UpdateInputLengthConstraints()
+    {
+        var readyImage = _attachments.FirstOrDefault(item => !item.IsRemoved && !string.IsNullOrEmpty(item.DataUri));
+        if (readyImage is not null && !string.IsNullOrEmpty(readyImage.DataUri))
+        {
+            var capacity = Math.Min(
+                _maxInputLength,
+                ClipboardTextBudget.GetTextCapacityWithImage(readyImage.DataUri.Length));
+            InputTextBox.MaxLength = Math.Max(1, capacity);
+            InputTextBox.IsReadOnly = _isSubmitting || _attachmentConversionsInProgress > 0 || capacity <= 0;
+            return;
+        }
+
+        InputTextBox.MaxLength = _maxInputLength;
+        InputTextBox.IsReadOnly = _isSubmitting || _attachmentConversionsInProgress > 0;
     }
 
     private void ActivateInput()
@@ -961,6 +1014,8 @@ public partial class InputWindow : Window
         public string MimeType { get; set; } = string.Empty;
 
         public int RawByteCount { get; set; }
+
+        public int EncodedCharacterBudget { get; set; } = ClipboardTextBudget.MaxCharacters;
 
         public string UserMessage { get; set; } = string.Empty;
 

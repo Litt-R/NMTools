@@ -72,6 +72,16 @@ public sealed class AppSettingsStore
             && InputBridgeOptions.IsValidClipboardSettleDelayMilliseconds(configuredDelay)
                 ? configuredDelay
                 : InputBridgeOptions.DefaultClipboardSettleDelayMilliseconds;
+        var maxInputLength = IsInputLengthValid(settings.MaxInputLength)
+            ? settings.MaxInputLength
+            : defaults.MaxInputLength;
+        if (!SettingsSchema.HasClipboardTextBudget(settings.Version)
+            && maxInputLength == ClipboardTextBudget.LegacyDefaultInputLength)
+        {
+            // 旧版本默认 100,000 字；现在输入文本和图片共用 1 MiB 剪贴板预算，
+            // 将仍为旧默认值的设置迁移到新默认上限。
+            maxInputLength = defaults.MaxInputLength;
+        }
 
         var options = new InputBridgeOptions
         {
@@ -84,9 +94,7 @@ public sealed class AppSettingsStore
             // 版本 7 之前的文件没有这个字段，反序列化为 null，按"不勾选"处理。
             CheckUpdatesOnStartup = settings.CheckUpdatesOnStartup ?? defaults.CheckUpdatesOnStartup,
             UpdateChannel = ResolveUpdateChannel(settings),
-            MaxInputLength = IsInputLengthValid(settings.MaxInputLength)
-                ? settings.MaxInputLength
-                : defaults.MaxInputLength,
+            MaxInputLength = maxInputLength,
             PasteBindings = hasPasteBindings
                 ? pasteBindings ?? new PasteShortcutBindings()
                 : new PasteShortcutBindings(),
@@ -201,7 +209,7 @@ public sealed class AppSettingsStore
 
     private static bool IsInputLengthValid(int length)
     {
-        return length is >= 1 and <= 1_000_000;
+        return length is >= 1 and <= ClipboardTextBudget.MaxCharacters;
     }
 
     private static bool ArePasteBindingsValid(PasteShortcutBindings? bindings)

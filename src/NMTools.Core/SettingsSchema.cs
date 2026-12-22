@@ -11,7 +11,7 @@ namespace NMTools.Core;
 public static class SettingsSchema
 {
     /// <summary>当前写入的版本号。每次改变持久化结构就加 1。</summary>
-    public const int CurrentVersion = 8;
+    public const int CurrentVersion = 9;
 
     /// <summary>能够读取并迁移的最早版本号。</summary>
     public const int OldestSupportedVersion = 1;
@@ -34,4 +34,7 @@ public static class SettingsSchema
 
     /// <summary>该版本是否包含更新检查开关（版本 7 引入）。</summary>
     public static bool HasUpdateSettings(int version) => version >= 7;
+
+    /// <summary>该版本是否已使用 1 MiB 剪贴板总预算作为输入上限（版本 9 引入）。</summary>
+    public static bool HasClipboardTextBudget(int version) => version >= 9;
 }

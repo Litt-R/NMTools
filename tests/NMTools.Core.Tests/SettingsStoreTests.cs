@@ -333,7 +333,7 @@ public sealed class SettingsStoreTests : IDisposable
 
             // 关键断言：文件已经按当前版本重写。
             using var document = JsonDocument.Parse(File.ReadAllText(path));
-            Assert.Equal(8, document.RootElement.GetProperty("Version").GetInt32());
+            Assert.Equal(9, document.RootElement.GetProperty("Version").GetInt32());
             Assert.True(document.RootElement.TryGetProperty("CheckUpdatesOnStartup", out _));
         }
         finally
@@ -424,7 +424,41 @@ public sealed class SettingsStoreTests : IDisposable
             Assert.True(loaded.PasteBindings.IsValid());
             // 迁移后落盘为当前版本。
             using var document = JsonDocument.Parse(File.ReadAllText(path));
-            Assert.Equal(8, document.RootElement.GetProperty("Version").GetInt32());
+            Assert.Equal(9, document.RootElement.GetProperty("Version").GetInt32());
+        }
+        finally
+        {
+            DeleteIfExists(path, path + ".bak");
+        }
+    }
+
+    [Fact]
+    public void AppSettingsStore_Version8DefaultInputLength_MigratesToClipboardBudget()
+    {
+        var fileName = $"test-{Guid.NewGuid():N}.json";
+        var path = Path.Combine(AppContext.BaseDirectory, "data", fileName);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, """
+            {
+              "Version": 8,
+              "HotkeyModifiers": 3,
+              "HotkeyVirtualKey": 32,
+              "MaxInputLength": 100000,
+              "PasteBindings": {}
+            }
+            """);
+
+            var loaded = new AppSettingsStore(fileName).Load();
+
+            Assert.NotNull(loaded);
+            Assert.Equal(ClipboardTextBudget.MaxCharacters, loaded!.MaxInputLength);
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            Assert.Equal(9, document.RootElement.GetProperty("Version").GetInt32());
+            Assert.Equal(
+                ClipboardTextBudget.MaxCharacters,
+                document.RootElement.GetProperty("MaxInputLength").GetInt32());
         }
         finally
         {
