@@ -35,6 +35,16 @@ public partial class InputWindow : Window
     // 暂时只允许一张图片，第二张明确拒绝，后续实现总预算分配后再放开。
     private const int MaxImageAttachments = 1;
     private const double AttachmentThumbnailSize = 56;
+    // rendered 后按优先级逐级投递探针，用来定位 UI 线程阻塞发生在哪个 Dispatcher 阶段。
+    private static readonly (string Name, DispatcherPriority Priority)[] PostRenderProbes =
+    [
+        ("normal", DispatcherPriority.Normal),
+        ("render", DispatcherPriority.Render),
+        ("input", DispatcherPriority.Input),
+        ("background", DispatcherPriority.Background),
+        ("contextIdle", DispatcherPriority.ContextIdle),
+        ("applicationIdle", DispatcherPriority.ApplicationIdle),
+    ];
     private static readonly TimeSpan TipRotateInterval = TimeSpan.FromSeconds(12);
     private static readonly Duration TipFadeDuration = new(TimeSpan.FromMilliseconds(250));
     private static readonly Duration BubbleOpenFadeDuration = new(TimeSpan.FromMilliseconds(95));
@@ -65,6 +75,8 @@ public partial class InputWindow : Window
     private readonly IDiagnosticLog? _log;
     private readonly long _triggerTimestamp;
     private readonly bool _isPrewarm;
+    private long _renderedTimestamp;
+    private long _lastProbeTimestamp;
     private bool _isPositioning;
     private bool _hasPositioned;
     private int _calculatedLeft;
@@ -149,6 +161,53 @@ public partial class InputWindow : Window
     {
         LogBubbleStep("rendered");
         ContentRendered -= OnBubbleContentRendered;
+        if (_log is null || _isPrewarm || _isClosed)
+        {
+            return;
+        }
+
+        _renderedTimestamp = Stopwatch.GetTimestamp();
+        _lastProbeTimestamp = _renderedTimestamp;
+        SchedulePostRenderProbe(0);
+    }
+
+    private void SchedulePostRenderProbe(int index)
+    {
+        if (index < 0 || index >= PostRenderProbes.Length || _isClosed)
+        {
+            return;
+        }
+
+        var probe = PostRenderProbes[index];
+        Dispatcher.BeginInvoke(
+            probe.Priority,
+            new Action(() =>
+            {
+                if (_isClosed)
+                {
+                    return;
+                }
+
+                var now = Stopwatch.GetTimestamp();
+                var elapsedMilliseconds = _triggerTimestamp == 0
+                    ? 0
+                    : (long)Stopwatch.GetElapsedTime(_triggerTimestamp, now).TotalMilliseconds;
+                var sinceRenderedMilliseconds = _renderedTimestamp == 0
+                    ? 0
+                    : (long)Stopwatch.GetElapsedTime(_renderedTimestamp, now).TotalMilliseconds;
+                var deltaMilliseconds = _lastProbeTimestamp == 0
+                    ? sinceRenderedMilliseconds
+                    : (long)Stopwatch.GetElapsedTime(_lastProbeTimestamp, now).TotalMilliseconds;
+                _log?.Info(
+                    "bridge.bubble.probe",
+                    $"priority={probe.Name} elapsedMs={elapsedMilliseconds} "
+                    + $"sinceRenderedMs={sinceRenderedMilliseconds} deltaMs={deltaMilliseconds}");
+                _lastProbeTimestamp = now;
+                if (index + 1 < PostRenderProbes.Length)
+                {
+                    SchedulePostRenderProbe(index + 1);
+                }
+            }));
     }
 
     public string EnteredText => InputTextBox.Text;

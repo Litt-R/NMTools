@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using NMTools.App.Infrastructure;
@@ -16,6 +17,9 @@ public partial class App : System.Windows.Application
     private UiStallWatchdog? _uiStallWatchdog;
     private string? _exitReason;
     private int _lastErrorWritten;
+    private static readonly TimeSpan ResumePrewarmDedupWindow = TimeSpan.FromSeconds(5);
+    private readonly object _resumeGate = new();
+    private long _lastResumeHandledTimestamp;
 
     internal IDiagnosticLog? Logger => _diagnosticLog;
 
@@ -108,6 +112,7 @@ public partial class App : System.Windows.Application
         if (!IsUiAutomationMode)
         {
             _uiStallWatchdog = new UiStallWatchdog(_diagnosticLog);
+            _uiStallWatchdog.Resumed += OnWatchdogResumed;
             _uiStallWatchdog.Start();
             _diagnosticLog?.Info("power.process", $"reason=startup {ProcessDiagnostics.Describe()}");
         }
@@ -236,8 +241,12 @@ public partial class App : System.Windows.Application
             _singleInstanceService.ShowMainWindowRequested -= OnShowMainWindowRequested;
         }
 
-        _uiStallWatchdog?.Dispose();
-        _uiStallWatchdog = null;
+        if (_uiStallWatchdog is not null)
+        {
+            _uiStallWatchdog.Resumed -= OnWatchdogResumed;
+            _uiStallWatchdog.Dispose();
+            _uiStallWatchdog = null;
+        }
         _mainWindow?.DisposeResources();
         _trayIconService?.Dispose();
         _singleInstanceService?.Dispose();
@@ -308,18 +317,8 @@ public partial class App : System.Windows.Application
                     _diagnosticLog?.Info("power.suspend", "mode=Suspend");
                     break;
                 case Microsoft.Win32.PowerModes.Resume:
-                {
-                    _diagnosticLog?.Info("power.resume", "mode=Resume");
-                    _diagnosticLog?.Info("power.process", $"reason=resume {ProcessDiagnostics.Describe()}");
-                    var mainWindow = _mainWindow;
-                    if (mainWindow is not null)
-                    {
-                        mainWindow.Dispatcher.BeginInvoke(
-                            System.Windows.Threading.DispatcherPriority.ApplicationIdle,
-                            new Action(() => mainWindow.PrewarmAfterResume()));
-                    }
+                    HandleSystemResume("power", watchdogGapMilliseconds: null);
                     break;
-                }
                 case Microsoft.Win32.PowerModes.StatusChange:
                     _diagnosticLog?.Info("power.statusChange", "mode=StatusChange");
                     break;
@@ -334,6 +333,43 @@ public partial class App : System.Windows.Application
             catch
             {
             }
+        }
+    }
+
+    private void OnWatchdogResumed(long gapMilliseconds)
+    {
+        HandleSystemResume("watchdog", gapMilliseconds);
+    }
+
+    /// <summary>
+    /// 处理系统从睡眠/休眠恢复。Windows 在不同电源模式下可能只发送 StatusChange 而不发送
+    /// PowerModes.Resume；UiStallWatchdog 检测到 UI 心跳长时间中断后也会调用这里，确保两条路径
+    /// 中任意一条先到都能触发恢复预热。正常睡眠通常会同时命中两条路径，因此用短时间去重。
+    /// </summary>
+    private void HandleSystemResume(string source, long? watchdogGapMilliseconds)
+    {
+        var now = Stopwatch.GetTimestamp();
+        lock (_resumeGate)
+        {
+            if (_lastResumeHandledTimestamp != 0
+                && Stopwatch.GetElapsedTime(_lastResumeHandledTimestamp, now) < ResumePrewarmDedupWindow)
+            {
+                _diagnosticLog?.Info("power.resume.ignored", $"source={source} reason=recentResume");
+                return;
+            }
+
+            _lastResumeHandledTimestamp = now;
+        }
+
+        var gapSuffix = watchdogGapMilliseconds is { } gap ? $" gapMs={gap}" : string.Empty;
+        _diagnosticLog?.Info("power.resume", $"mode=Resume source={source}{gapSuffix}");
+        _diagnosticLog?.Info("power.process", $"reason=resume source={source} {ProcessDiagnostics.Describe()}");
+        var mainWindow = _mainWindow;
+        if (mainWindow is not null)
+        {
+            mainWindow.Dispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                new Action(() => mainWindow.PrewarmAfterResume()));
         }
     }
 

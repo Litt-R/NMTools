@@ -19,6 +19,7 @@ public sealed class UiStallWatchdog : IDisposable
     private readonly DispatcherTimer _timer;
     private readonly TimeSpan _interval;
     private readonly long _thresholdMilliseconds;
+    private readonly long _suspendGapMilliseconds;
     private readonly ManualResetEventSlim _stopSignal = new(false);
     private long _lastTickTimestamp;
     private long _lastBackgroundTickTimestamp;
@@ -27,14 +28,22 @@ public sealed class UiStallWatchdog : IDisposable
     private bool _started;
     private volatile bool _disposed;
 
+    /// <summary>
+    /// UI 线程心跳跨过长时间间隔（通常是系统睡眠/休眠恢复）时触发，参数为实际间隔毫秒数。
+    /// 该事件在 UI 线程上触发，调用方可以直接调度恢复后的预热逻辑。
+    /// </summary>
+    public event Action<long>? Resumed;
+
     public UiStallWatchdog(
         IDiagnosticLog? log,
         TimeSpan? interval = null,
-        long thresholdMilliseconds = DefaultThresholdMilliseconds)
+        long thresholdMilliseconds = DefaultThresholdMilliseconds,
+        long suspendGapMilliseconds = SuspendGapMilliseconds)
     {
         _log = log;
         _interval = interval ?? DefaultInterval;
         _thresholdMilliseconds = Math.Max(1, thresholdMilliseconds);
+        _suspendGapMilliseconds = Math.Max(1, suspendGapMilliseconds);
         _timer = new DispatcherTimer(
             DispatcherPriority.Background,
             Dispatcher.CurrentDispatcher)
@@ -102,10 +111,11 @@ public sealed class UiStallWatchdog : IDisposable
 
         var gapMilliseconds = (long)Stopwatch.GetElapsedTime(previous, now).TotalMilliseconds;
         var gcPauseMilliseconds = ConsumeGcPauseMilliseconds();
-        if (gapMilliseconds >= SuspendGapMilliseconds)
+        if (gapMilliseconds >= _suspendGapMilliseconds)
         {
             // 系统休眠/锁屏恢复后 Stopwatch 会跨过很长时间，不能当作界面卡顿。
             _log?.Info("ui.watchdog.resumed", $"gapMs={gapMilliseconds}");
+            NotifyResumed(gapMilliseconds);
             return;
         }
 
@@ -147,7 +157,7 @@ public sealed class UiStallWatchdog : IDisposable
             }
 
             var gapMilliseconds = (long)Stopwatch.GetElapsedTime(previous, now).TotalMilliseconds;
-            if (gapMilliseconds >= SuspendGapMilliseconds)
+            if (gapMilliseconds >= _suspendGapMilliseconds)
             {
                 _log?.Info("ui.watchdog.backgroundResumed", $"gapMs={gapMilliseconds}");
                 continue;
@@ -172,5 +182,23 @@ public sealed class UiStallWatchdog : IDisposable
         return deltaTicks <= 0
             ? 0
             : (long)TimeSpan.FromTicks(deltaTicks).TotalMilliseconds;
+    }
+
+    private void NotifyResumed(long gapMilliseconds)
+    {
+        var handler = Resumed;
+        if (handler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            handler(gapMilliseconds);
+        }
+        catch (Exception exception)
+        {
+            _log?.Warn("ui.watchdog.resumeHandlerFailed", $"error={exception.GetType().Name}");
+        }
     }
 }

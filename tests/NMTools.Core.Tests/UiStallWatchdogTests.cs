@@ -57,6 +57,53 @@ public sealed class UiStallWatchdogTests
     }
 
     [Fact]
+    public void LongUiGap_LogsResumeAndRaisesResumedEvent()
+    {
+        var log = new CapturingLog();
+        var resumedGaps = new List<long>();
+
+        RunOnSta(dispatcher =>
+        {
+            using var watchdog = new UiStallWatchdog(
+                log,
+                TimeSpan.FromMilliseconds(25),
+                thresholdMilliseconds: 300,
+                suspendGapMilliseconds: 300);
+            watchdog.Resumed += gap => resumedGaps.Add(gap);
+            watchdog.Start();
+
+            var blocker = new DispatcherTimer(DispatcherPriority.Normal, dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(40),
+            };
+            blocker.Tick += (_, _) =>
+            {
+                blocker.Stop();
+                Thread.Sleep(500);
+            };
+            blocker.Start();
+
+            var shutdown = new DispatcherTimer(DispatcherPriority.Normal, dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(750),
+            };
+            shutdown.Tick += (_, _) =>
+            {
+                shutdown.Stop();
+                dispatcher.InvokeShutdown();
+            };
+            shutdown.Start();
+            Dispatcher.Run();
+        });
+
+        var resumed = Assert.Single(log.Entries, e => e.EventName == "ui.watchdog.resumed");
+        Assert.True(ParseGapMilliseconds(resumed.Message) >= 300);
+        Assert.Single(resumedGaps);
+        Assert.True(resumedGaps[0] >= 300);
+        Assert.DoesNotContain(log.Entries, e => e.EventName == "ui.stall");
+    }
+
+    [Fact]
     public void ResponsiveUiThread_DoesNotLogStall()
     {
         var log = new CapturingLog();
