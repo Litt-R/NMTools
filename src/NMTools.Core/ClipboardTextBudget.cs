@@ -2,12 +2,13 @@ namespace NMTools.Core;
 
 /// <summary>
 /// NX 剪贴板单次粘贴约 1 MiB 字符上限内的文本预算。
+/// 留出约 4.6% 裕度，统一限制为 1,000,000 字符/字节；
 /// 标准 Data URI 由 22 字符前缀加 4 的倍数个 Base64 字符组成，
-/// 因此 1 MiB 以内最大合法长度为 1,048,574 字符。
+/// 因此其中实际可达的最大 Data URI 长度为 999,998 字符。
 /// </summary>
 public static class ClipboardTextBudget
 {
-    public const int MaxCharacters = 1_048_574;
+    public const int MaxCharacters = 1_000_000;
     public const int LegacyDefaultInputLength = 100_000;
     public const int ReservedTextCharactersForImage = 4096;
     public const int TextImageSeparatorCharacters = 2;
