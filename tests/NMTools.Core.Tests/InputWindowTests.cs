@@ -173,6 +173,7 @@ public sealed class InputWindowTests
                     message => Assert.Contains("priority=normal", message),
                     message => Assert.Contains("priority=render", message),
                     message => Assert.Contains("priority=input", message),
+                    message => Assert.Contains("priority=send", message),
                     message => Assert.Contains("priority=background", message),
                     message => Assert.Contains("priority=contextIdle", message),
                     message => Assert.Contains("priority=applicationIdle", message));
@@ -185,6 +186,38 @@ public sealed class InputWindowTests
                 Assert.Contains(log.Entries, entry =>
                     entry.EventName == "bridge.bubble.step"
                     && entry.Message.Contains("step=rendered", StringComparison.Ordinal));
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void WindowActivated_LogsBubbleEvent()
+    {
+        RunOnSta(() =>
+        {
+            EnsureApplication();
+            var log = new CapturingLog();
+            var window = new InputWindow(
+                new ScreenPosition(100, 100),
+                enableAnimations: false,
+                log: log,
+                triggerTimestamp: Stopwatch.GetTimestamp());
+            try
+            {
+                var onActivated = typeof(Window).GetMethod(
+                    "OnActivated",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.NotNull(onActivated);
+                onActivated!.Invoke(window, [EventArgs.Empty]);
+
+                Assert.Contains(log.Entries, entry =>
+                    entry.EventName == "bridge.bubble.event"
+                    && entry.Message.Contains("name=activated", StringComparison.Ordinal)
+                    && entry.Message.Contains("elapsedMs=", StringComparison.Ordinal));
             }
             finally
             {

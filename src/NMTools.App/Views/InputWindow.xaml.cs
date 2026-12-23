@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using NMTools.App.Infrastructure;
@@ -35,12 +36,18 @@ public partial class InputWindow : Window
     // 暂时只允许一张图片，第二张明确拒绝，后续实现总预算分配后再放开。
     private const int MaxImageAttachments = 1;
     private const double AttachmentThumbnailSize = 56;
+    private const int WmActivate = 0x0006;
+    private const int WmSetFocus = 0x0007;
+    private const int WmKillFocus = 0x0008;
     // rendered 后按优先级逐级投递探针，用来定位 UI 线程阻塞发生在哪个 Dispatcher 阶段。
+    // input 之后插入最高优先级的 send 探针：若 send 也被延迟，说明 UI 线程处于同步阻塞；
+    // 若 send 立即到达而 background 延迟，说明是更高优先级队列中的消息处理占住了线程。
     private static readonly (string Name, DispatcherPriority Priority)[] PostRenderProbes =
     [
         ("normal", DispatcherPriority.Normal),
         ("render", DispatcherPriority.Render),
         ("input", DispatcherPriority.Input),
+        ("send", DispatcherPriority.Send),
         ("background", DispatcherPriority.Background),
         ("contextIdle", DispatcherPriority.ContextIdle),
         ("applicationIdle", DispatcherPriority.ApplicationIdle),
@@ -77,6 +84,7 @@ public partial class InputWindow : Window
     private readonly bool _isPrewarm;
     private long _renderedTimestamp;
     private long _lastProbeTimestamp;
+    private HwndSource? _hwndSource;
     private bool _isPositioning;
     private bool _hasPositioned;
     private int _calculatedLeft;
@@ -133,6 +141,10 @@ public partial class InputWindow : Window
         SourceInitialized += OnBubbleSourceInitialized;
         ContentRendered += OnBubbleContentRendered;
         Loaded += OnLoaded;
+        Activated += OnBubbleActivated;
+        Deactivated += OnBubbleDeactivated;
+        InputTextBox.GotKeyboardFocus += OnInputTextBoxGotKeyboardFocus;
+        InputTextBox.LostKeyboardFocus += OnInputTextBoxLostKeyboardFocus;
         Closing += OnClosing;
         PreviewKeyDown += OnPreviewKeyDown;
         SizeChanged += OnSizeChanged;
@@ -155,6 +167,123 @@ public partial class InputWindow : Window
     private void OnBubbleSourceInitialized(object? sender, EventArgs e)
     {
         LogBubbleStep("sourceInitialized");
+        if (_log is null || _isPrewarm)
+        {
+            return;
+        }
+
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _hwndSource = HwndSource.FromHwnd(handle);
+        _hwndSource?.AddHook(OnBubbleWndProc);
+    }
+
+    private void OnBubbleActivated(object? sender, EventArgs e)
+    {
+        LogBubbleEvent("bridge.bubble.event", "name=activated");
+    }
+
+    private void OnBubbleDeactivated(object? sender, EventArgs e)
+    {
+        LogBubbleEvent("bridge.bubble.event", "name=deactivated");
+    }
+
+    private void OnInputTextBoxGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        LogBubbleEvent("bridge.bubble.event", "name=textGotKeyboardFocus");
+    }
+
+    private void OnInputTextBoxLostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        LogBubbleEvent("bridge.bubble.event", "name=textLostKeyboardFocus");
+    }
+
+    private IntPtr OnBubbleWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (_log is null || _isPrewarm || _isClosed)
+        {
+            return IntPtr.Zero;
+        }
+
+        switch (msg)
+        {
+            case WmActivate:
+                LogBubbleEvent(
+                    "bridge.bubble.msg",
+                    $"msg=WM_ACTIVATE state={DescribeActivationState(wParam)}");
+                break;
+            case WmSetFocus:
+                LogBubbleEvent("bridge.bubble.msg", "msg=WM_SETFOCUS");
+                break;
+            case WmKillFocus:
+                LogBubbleEvent("bridge.bubble.msg", "msg=WM_KILLFOCUS");
+                break;
+            default:
+                var imeMessage = DescribeImeMessage(msg);
+                if (imeMessage is not null)
+                {
+                    // IME 消息参数可能携带字符或组合文本，只记录消息名与时间。
+                    LogBubbleEvent("bridge.bubble.msg", $"msg={imeMessage}");
+                }
+                break;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private static string DescribeActivationState(IntPtr wParam)
+    {
+        return ((long)wParam & 0xFFFF) switch
+        {
+            0 => "inactive",
+            1 => "active",
+            2 => "clickActive",
+            _ => "other",
+        };
+    }
+
+    private static string? DescribeImeMessage(int msg)
+    {
+        return msg switch
+        {
+            0x0281 => "WM_IME_SETCONTEXT",
+            0x0282 => "WM_IME_NOTIFY",
+            0x0283 => "WM_IME_CONTROL",
+            0x0284 => "WM_IME_COMPOSITIONFULL",
+            0x0285 => "WM_IME_SELECT",
+            0x0286 => "WM_IME_CHAR",
+            0x010D => "WM_IME_STARTCOMPOSITION",
+            0x010E => "WM_IME_ENDCOMPOSITION",
+            0x010F => "WM_IME_COMPOSITION",
+            _ => null,
+        };
+    }
+
+    private void LogBubbleEvent(string eventName, string detail)
+    {
+        if (_log is null || _isPrewarm || _isClosed)
+        {
+            return;
+        }
+
+        var elapsedMilliseconds = _triggerTimestamp == 0
+            ? 0
+            : (long)Stopwatch.GetElapsedTime(_triggerTimestamp).TotalMilliseconds;
+        if (_renderedTimestamp == 0)
+        {
+            _log.Info(eventName, $"{detail} elapsedMs={elapsedMilliseconds}");
+            return;
+        }
+
+        var sinceRenderedMilliseconds =
+            (long)Stopwatch.GetElapsedTime(_renderedTimestamp).TotalMilliseconds;
+        _log.Info(
+            eventName,
+            $"{detail} elapsedMs={elapsedMilliseconds} sinceRenderedMs={sinceRenderedMilliseconds}");
     }
 
     private void OnBubbleContentRendered(object? sender, EventArgs e)
@@ -322,6 +451,16 @@ public partial class InputWindow : Window
         SourceInitialized -= OnBubbleSourceInitialized;
         ContentRendered -= OnBubbleContentRendered;
         Loaded -= OnLoaded;
+        Activated -= OnBubbleActivated;
+        Deactivated -= OnBubbleDeactivated;
+        InputTextBox.GotKeyboardFocus -= OnInputTextBoxGotKeyboardFocus;
+        InputTextBox.LostKeyboardFocus -= OnInputTextBoxLostKeyboardFocus;
+        if (_hwndSource is not null)
+        {
+            _hwndSource.RemoveHook(OnBubbleWndProc);
+            _hwndSource = null;
+        }
+
         Closing -= OnClosing;
         PreviewKeyDown -= OnPreviewKeyDown;
         SizeChanged -= OnSizeChanged;
