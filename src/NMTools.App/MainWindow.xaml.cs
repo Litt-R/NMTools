@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private int _showSequence;
     private bool _mainWindowPrewarmStarted;
     private bool _bubblePrewarmStarted;
+    private bool _comboPrewarmStarted;
     private readonly object _windowSettingsSaveLock = new();
     private Task _pendingWindowSettingsSave = Task.CompletedTask;
 
@@ -244,8 +245,10 @@ public partial class MainWindow : Window
     {
         _mainWindowPrewarmStarted = false;
         _bubblePrewarmStarted = false;
+        _comboPrewarmStarted = false;
         PrewarmMainWindowOnIdle();
         PrewarmInputBubbleOnIdle();
+        PrewarmComboPopupOnIdle();
     }
 
     /// <summary>
@@ -331,6 +334,103 @@ public partial class MainWindow : Window
 
                     _log?.Warn(
                         "bridge.bubble.prewarmFailed",
+                        $"error={exception.GetType().Name} hr=0x{exception.HResult:X8}");
+                }
+            }));
+    }
+
+    /// <summary>
+    /// 设置页的下拉框第一次展开时会创建透明 Popup、阴影特效并渲染列表，可能一次性耗时数秒。
+    /// 启动/恢复后空闲时在屏幕外创建同款下拉框并展开一次再关闭，把首次初始化提前消化。
+    /// </summary>
+    public void PrewarmComboPopupOnIdle()
+    {
+        if (_comboPrewarmStarted)
+        {
+            return;
+        }
+
+        _comboPrewarmStarted = true;
+        Dispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+            new Action(() =>
+            {
+                var stopwatch = Stopwatch.StartNew();
+                Window? warmupWindow = null;
+                try
+                {
+                    var combo = new System.Windows.Controls.ComboBox
+                    {
+                        Width = 160,
+                        Height = 32,
+                        Style = (Style)FindResource("ModernComboBoxStyle"),
+                        ItemsSource = new[] { "稳定版", "抢先体验版" },
+                        SelectedIndex = 0,
+                    };
+                    var window = new Window
+                    {
+                        ShowInTaskbar = false,
+                        ShowActivated = false,
+                        WindowStyle = WindowStyle.None,
+                        ResizeMode = ResizeMode.NoResize,
+                        WindowStartupLocation = WindowStartupLocation.Manual,
+                        Left = -32000,
+                        Top = -32000,
+                        Width = 220,
+                        Height = 100,
+                        AllowsTransparency = true,
+                        Background = System.Windows.Media.Brushes.Transparent,
+                        Opacity = 0.01,
+                        Content = new System.Windows.Controls.Grid
+                        {
+                            Children = { combo },
+                        },
+                    };
+                    warmupWindow = window;
+                    window.Show();
+                    combo.ApplyTemplate();
+                    if (combo.Template.FindName("PART_Popup", combo)
+                        is System.Windows.Controls.Primitives.Popup { Child: UIElement popupChild })
+                    {
+                        popupChild.Opacity = 0.01;
+                    }
+
+                    var openStopwatch = Stopwatch.StartNew();
+                    combo.IsDropDownOpen = true;
+                    var openMilliseconds = openStopwatch.ElapsedMilliseconds;
+                    Dispatcher.BeginInvoke(
+                        System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                        new Action(() =>
+                        {
+                            try
+                            {
+                                combo.IsDropDownOpen = false;
+                                window.Close();
+                            }
+                            catch
+                            {
+                                // 预热窗口关闭失败不影响主流程。
+                            }
+
+                            _log?.Info(
+                                "ui.combo.prewarm",
+                                $"openMs={openMilliseconds} elapsedMs={stopwatch.ElapsedMilliseconds} "
+                                + ProcessDiagnostics.Describe());
+                        }));
+                }
+                catch (Exception exception)
+                {
+                    try
+                    {
+                        warmupWindow?.Close();
+                    }
+                    catch
+                    {
+                        // 预热清理失败不能覆盖真正的异常记录。
+                    }
+
+                    _log?.Warn(
+                        "ui.combo.prewarmFailed",
                         $"error={exception.GetType().Name} hr=0x{exception.HResult:X8}");
                 }
             }));

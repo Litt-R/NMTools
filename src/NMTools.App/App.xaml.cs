@@ -142,6 +142,7 @@ public partial class App : System.Windows.Application
             _mainWindow.StartStartupUpdateCheckIfEnabled();
             _mainWindow.PrewarmMainWindowOnIdle();
             _mainWindow.PrewarmInputBubbleOnIdle();
+            _mainWindow.PrewarmComboPopupOnIdle();
             return;
         }
 
@@ -150,6 +151,7 @@ public partial class App : System.Windows.Application
         if (!IsUiAutomationMode)
         {
             _mainWindow.PrewarmInputBubbleOnIdle();
+            _mainWindow.PrewarmComboPopupOnIdle();
         }
     }
 
