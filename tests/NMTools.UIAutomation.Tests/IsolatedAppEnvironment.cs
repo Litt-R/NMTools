@@ -424,8 +424,41 @@ internal sealed class MainWindowSession : IDisposable
 
 internal sealed class SettingsSession : IDisposable
 {
+    private static readonly Dictionary<string, string> SettingsCategoryNavMap = new(StringComparer.Ordinal)
+    {
+        ["GlobalHotkeyButton"] = "SettingsNavHotkeys",
+        ["GlobalHotkeyHelpText"] = "SettingsNavHotkeys",
+        ["RetryHotkeyButton"] = "SettingsNavHotkeys",
+        ["RetryHotkeyHelpText"] = "SettingsNavHotkeys",
+        ["SyncDelayHelpButton"] = "SettingsNavHotkeys",
+        ["ClipboardSettleDelayTextBox"] = "SettingsNavHotkeys",
+        ["EnterShortcutButton"] = "SettingsNavPaste",
+        ["ControlShiftVShortcutButton"] = "SettingsNavPaste",
+        ["OpenCodeShortcutButton"] = "SettingsNavPaste",
+        ["EmacsShortcutButton"] = "SettingsNavPaste",
+        ["GvimShortcutButton"] = "SettingsNavPaste",
+        ["GenericTerminalShortcutButton"] = "SettingsNavPaste",
+        ["CustomShortcutButton"] = "SettingsNavPaste",
+        ["CustomInputButton"] = "SettingsNavPaste",
+        ["CustomClearButton"] = "SettingsNavPaste",
+        ["EnterPasteMethodComboBox"] = "SettingsNavPaste",
+        ["ControlShiftVPasteMethodComboBox"] = "SettingsNavPaste",
+        ["OpenCodePasteMethodComboBox"] = "SettingsNavPaste",
+        ["EmacsPasteMethodComboBox"] = "SettingsNavPaste",
+        ["GvimPasteMethodComboBox"] = "SettingsNavPaste",
+        ["GenericTerminalPasteMethodComboBox"] = "SettingsNavPaste",
+        ["AutoStartCheckBox"] = "SettingsNavStartup",
+        ["VisualEffectsCheckBox"] = "SettingsNavStartup",
+        ["UpdateChannelComboBox"] = "SettingsNavUpdate",
+        ["UpdateChannelHintText"] = "SettingsNavUpdate",
+        ["CheckUpdateButton"] = "SettingsNavUpdate",
+        ["CheckUpdatesOnStartupCheckBox"] = "SettingsNavUpdate",
+        ["CurrentVersionText"] = "SettingsNavUpdate",
+    };
+
     private readonly Application _application;
     private readonly string _exePath;
+    private string? _activeCategoryNavId = "SettingsNavHotkeys";
 
     public SettingsSession(Application application, UIA3Automation automation, Window window, string exePath)
     {
@@ -443,18 +476,52 @@ internal sealed class SettingsSession : IDisposable
 
     public AutomationElement Find(string automationId)
     {
+        EnsureCategoryFor(automationId);
         return Window.FindFirstDescendant(cf => cf.ByAutomationId(automationId))
             ?? throw new InvalidOperationException($"Element '{automationId}' was not found.");
     }
 
     public AutomationElement? TryFind(string automationId)
     {
+        EnsureCategoryFor(automationId);
         return Window.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
+    }
+
+    public void ShowCategory(string navAutomationId)
+    {
+        if (navAutomationId is not (
+                "SettingsNavHotkeys" or "SettingsNavPaste" or "SettingsNavStartup" or "SettingsNavUpdate"))
+        {
+            throw new ArgumentException($"Unknown settings category nav id '{navAutomationId}'.", nameof(navAutomationId));
+        }
+
+        var nav = Window.FindFirstDescendant(cf => cf.ByAutomationId(navAutomationId))?.AsButton()
+            ?? throw new InvalidOperationException($"Settings category nav '{navAutomationId}' was not found.");
+        nav.Invoke();
+        _activeCategoryNavId = navAutomationId;
+    }
+
+    private void EnsureCategoryFor(string automationId)
+    {
+        if (!SettingsCategoryNavMap.TryGetValue(automationId, out var navId)
+            || string.Equals(_activeCategoryNavId, navId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ShowCategory(navId);
     }
 
     public FlaUI.Core.AutomationElements.ComboBox Combo(string automationId) => Find(automationId).AsComboBox();
 
-    public void Invoke(string automationId) => Find(automationId).AsButton().Invoke();
+    public void Invoke(string automationId)
+    {
+        Find(automationId).AsButton().Invoke();
+        if (automationId is "SettingsNavHotkeys" or "SettingsNavPaste" or "SettingsNavStartup" or "SettingsNavUpdate")
+        {
+            _activeCategoryNavId = automationId;
+        }
+    }
 
     public IReadOnlyList<AutomationElement> ExpandAndGetItems(
         FlaUI.Core.AutomationElements.ComboBox comboBox,

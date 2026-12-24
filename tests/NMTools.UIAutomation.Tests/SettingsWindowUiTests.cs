@@ -811,6 +811,35 @@ public sealed class SettingsWindowUiTests
     }
 
     [RequiresNmToolsAppFact]
+    public void SettingsCategories_SwitchPreservesUnsavedChangesAndSavesAll()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using (var session = env.LaunchSettings())
+        {
+            session.Find("ClipboardSettleDelayTextBox").AsTextBox().Text = "550";
+
+            session.ShowCategory("SettingsNavPaste");
+            session.SelectOption("EnterPasteMethodComboBox", "通用终端 (Ctrl + Shift + V)");
+
+            session.ShowCategory("SettingsNavStartup");
+            session.Find("VisualEffectsCheckBox").AsCheckBox().IsChecked = false;
+
+            session.ShowCategory("SettingsNavUpdate");
+            session.Find("CheckUpdatesOnStartupCheckBox").AsCheckBox().IsChecked = true;
+
+            session.ShowCategory("SettingsNavHotkeys");
+            Assert.Equal("550", session.Find("ClipboardSettleDelayTextBox").AsTextBox().Text);
+            session.ClickSave();
+        }
+
+        using var saved = env.ReadSettings();
+        Assert.Equal(550, saved.RootElement.GetProperty("ClipboardSettleDelayMilliseconds").GetInt32());
+        Assert.Equal((int)PasteMethod.ControlShiftV, MethodOf(saved, "Enter"));
+        Assert.False(saved.RootElement.GetProperty("EnableVisualEffects").GetBoolean());
+        Assert.True(saved.RootElement.GetProperty("CheckUpdatesOnStartup").GetBoolean());
+    }
+
+    [RequiresNmToolsAppFact]
     public void SettingsWindow_OpenAndSaveThreeTimes_PersistsLastValue()
     {
         using var env = new IsolatedAppEnvironment();

@@ -29,6 +29,13 @@ public partial class SettingsWindow : Window
     private readonly IDiagnosticLog? _log;
     private string? _editingSlot;
     private System.Windows.Controls.Button? _editingButton;
+    private string _activeCategory = string.Empty;
+    private static readonly System.Windows.Media.SolidColorBrush NavActiveBackground =
+        CreateFrozenBrush(0xEF, 0xF6, 0xFF);
+    private static readonly System.Windows.Media.SolidColorBrush NavActiveForeground =
+        CreateFrozenBrush(0x25, 0x63, 0xEB);
+    private static readonly System.Windows.Media.SolidColorBrush NavInactiveForeground =
+        CreateFrozenBrush(0x47, 0x55, 0x69);
 
     public SettingsWindow(
         InputBridgeOptions currentOptions,
@@ -44,7 +51,8 @@ public partial class SettingsWindow : Window
         _globalHotkeyVirtualKey = currentOptions.HotkeyVirtualKey;
         _retryHotkeyModifiers = currentOptions.RetryHotkeyModifiers;
         _retryHotkeyVirtualKey = currentOptions.RetryHotkeyVirtualKey;
-        InitializeComponent();        Loaded += OnLoaded;
+        InitializeComponent();
+        Loaded += OnLoaded;
         Closing += OnClosing;
         PreviewKeyDown += OnPreviewKeyDown;
         SourceInitialized += OnSourceInitialized;
@@ -61,6 +69,59 @@ public partial class SettingsWindow : Window
         UpdateChannelComboBox.ItemsSource = CreateUpdateChannelOptions();
 
         LoadCurrentOptions();
+        SelectCategory("Hotkeys", logChange: false);
+    }
+
+    private static System.Windows.Media.SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
+    private void OnCategoryNavClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button { Tag: string category })
+        {
+            SelectCategory(category, logChange: true);
+        }
+    }
+
+    private void SelectCategory(string category, bool logChange)
+    {
+        if (category is not ("Hotkeys" or "Paste" or "Startup" or "Update"))
+        {
+            category = "Hotkeys";
+        }
+
+        if (_activeCategory.Length > 0 && _activeCategory != category)
+        {
+            CancelShortcutEditing();
+            CloseOpenDropDowns();
+        }
+
+        _activeCategory = category;
+        HotkeysPanel.Visibility = category == "Hotkeys" ? Visibility.Visible : Visibility.Collapsed;
+        PastePanel.Visibility = category == "Paste" ? Visibility.Visible : Visibility.Collapsed;
+        StartupPanel.Visibility = category == "Startup" ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePanel.Visibility = category == "Update" ? Visibility.Visible : Visibility.Collapsed;
+
+        SetNavButtonState(HotkeysNavButton, category == "Hotkeys");
+        SetNavButtonState(PasteNavButton, category == "Paste");
+        SetNavButtonState(StartupNavButton, category == "Startup");
+        SetNavButtonState(UpdateNavButton, category == "Update");
+
+        if (logChange && IsLoaded)
+        {
+            _log?.Info("ui.settings.category", $"category={category}");
+        }
+    }
+
+    private static void SetNavButtonState(System.Windows.Controls.Button button, bool active)
+    {
+        button.Background = active ? NavActiveBackground : System.Windows.Media.Brushes.Transparent;
+        button.Foreground = active ? NavActiveForeground : NavInactiveForeground;
+        button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
     }
 
     /// <summary>
@@ -330,6 +391,7 @@ public partial class SettingsWindow : Window
     private void CloseOpenDropDowns()
     {
         SyncDelayHelpPopup.IsOpen = false;
+        UpdateChannelComboBox.IsDropDownOpen = false;
         foreach (var comboBox in GetPasteMethodComboBoxes())
         {
             comboBox.IsDropDownOpen = false;
