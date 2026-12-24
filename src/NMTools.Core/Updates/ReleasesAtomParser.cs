@@ -68,9 +68,23 @@ public static class ReleasesAtomParser
     /// </summary>
     public static string? FindLatestTag(string? atomXml)
     {
+        var candidates = FindCandidateTags(atomXml);
+        return candidates.Count == 0 ? null : candidates[0];
+    }
+
+    /// <summary>
+    /// 按更新时间从新到旧返回 Atom 中所有可解析为稳定版本的 tag。
+    ///
+    /// 测试版渠道需要逐个确认候选 tag 是否真的有对应的 Release 资产：GitHub 的
+    /// <c>releases.atom</c> 可能包含只有 tag、尚未创建 Release 的条目（例如测试构建
+    /// 推送了 tag 但还没上传安装包）。保留候选列表，供调用方跳过不可下载的候选。
+    /// 没有 <c>updated</c> 的 entry 按文档顺序排在已有时间戳的 entry 之后。
+    /// </summary>
+    public static IReadOnlyList<string> FindCandidateTags(string? atomXml)
+    {
         if (string.IsNullOrWhiteSpace(atomXml))
         {
-            return null;
+            return [];
         }
 
         try
@@ -87,12 +101,11 @@ public static class ReleasesAtomParser
             var feed = document.Root;
             if (feed is null || feed.Name != AtomNamespace + "feed")
             {
-                return null;
+                return [];
             }
 
-            string? latestTag = null;
-            var latestTimestamp = DateTimeOffset.MinValue;
-            var foundAny = false;
+            var candidates = new List<(string Tag, DateTimeOffset Timestamp, int Order)>();
+            var order = 0;
             foreach (var entry in feed.Elements(AtomNamespace + "entry"))
             {
                 var tag = GetEntryTag(entry);
@@ -101,25 +114,23 @@ public static class ReleasesAtomParser
                     continue;
                 }
 
-                var timestamp = ReadTimestamp(entry);
-                // 没有 updated 的 entry 按文档顺序排在已有时间戳之后；第一条有效项仍然有用。
-                if (!foundAny || timestamp > latestTimestamp)
-                {
-                    foundAny = true;
-                    latestTimestamp = timestamp;
-                    latestTag = tag;
-                }
+                candidates.Add((tag, ReadTimestamp(entry), order++));
             }
 
-            return latestTag;
+            return candidates
+                .OrderByDescending(candidate => candidate.Timestamp)
+                .ThenBy(candidate => candidate.Order)
+                .Select(candidate => candidate.Tag)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
         }
         catch (XmlException)
         {
-            return null;
+            return [];
         }
         catch (InvalidOperationException)
         {
-            return null;
+            return [];
         }
     }
 

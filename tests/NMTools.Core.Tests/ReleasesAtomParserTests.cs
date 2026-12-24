@@ -118,6 +118,14 @@ public sealed class ReleasesAtomParserTests
     }
 
     [Fact]
+    public void FindCandidateTags_ReturnsNumericTagsNewestFirst()
+    {
+        Assert.Equal(
+            ["v0.7.5", "v0.7.4"],
+            ReleasesAtomParser.FindCandidateTags(MultiEntryWithDates));
+    }
+
+    [Fact]
     public void FindLatestTag_WithoutUpdated_FallsBackToFirstValidEntry()
     {
         // 现有样例没有 <updated>；按文档顺序取第一条有效 tag。

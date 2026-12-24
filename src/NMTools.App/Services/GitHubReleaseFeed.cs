@@ -111,44 +111,70 @@ public sealed class GitHubReleaseFeed : IReleaseFeed, IDisposable
 
         try
         {
-            string? tagName;
-            string? atomXml;
             var betaChannel = _channelAccessor() == UpdateChannel.Beta;
             if (betaChannel)
             {
                 // 测试版：Atom 包含预发布（ADR 0006 已确认），按 updated 取最新一条
                 // 可解析为数字版本号的 tag。稳定版仍走 latest 的 302 语义。
-                atomXml = await ReadTextOrNullAsync(_atomUri, linkedSource.Token).ConfigureAwait(false);
-                tagName = ReleasesAtomParser.FindLatestTag(atomXml);
-                if (tagName is null)
+                var atomXml = await ReadTextOrNullAsync(_atomUri, linkedSource.Token).ConfigureAwait(false);
+                var candidateTags = ReleasesAtomParser.FindCandidateTags(atomXml);
+                if (candidateTags.Count == 0)
                 {
                     _log?.Warn("update.check.betaTagMissing", "atom has no tag in stable version format");
                     return ReleaseFeedResponse.Failure(UpdateCheckFailureReason.InvalidResponse);
                 }
 
-                _log?.Info("update.check.betaTag", $"tag={tagName}");
-            }
-            else
-            {
-                // 1. 最新稳定版 tag。不跟随重定向——302 的 Location 才是答案，
-                //    404 表示上游没有可用的稳定版（含"最新的是预发布"这种情况）。
-                tagName = await ReadLatestTagAsync(linkedSource.Token).ConfigureAwait(false);
-                if (tagName is null)
+                // releases.atom 可能包含只有 tag、尚未创建 Release 的条目（例如测试构建
+                // 推送了 tag 但还没上传安装包）。必须确认候选的 expanded_assets 里存在
+                // 期望的 zip 资产；页面拿到了却找不到资产时跳过该候选，避免提示一个必然
+                // 下载 404 的更新。资产页面本身拿不到时仍按 ADR 0006 降级放行。
+                foreach (var candidateTag in candidateTags)
                 {
-                    return ReleaseFeedResponse.Failure(UpdateCheckFailureReason.InvalidResponse);
+                    var candidateAssetsHtml = await ReadTextOrNullAsync(
+                        _expandedAssetsUriFactory(candidateTag),
+                        linkedSource.Token).ConfigureAwait(false);
+                    if (candidateAssetsHtml is not null
+                        && ReleaseVersion.TryParseStableTag(candidateTag, out var candidateVersion)
+                        && ExpandedAssetsParser.Find(
+                            candidateAssetsHtml,
+                            UpdateManifest.ExpectedArchiveName(candidateVersion)).Status
+                            == AssetLookupStatus.AssetNotFound)
+                    {
+                        _log?.Warn(
+                            "update.check.betaTagSkipped",
+                            $"tag={candidateTag} reason=assetMissing");
+                        continue;
+                    }
+
+                    _log?.Info("update.check.betaTag", $"tag={candidateTag}");
+                    return ReleaseFeedResponse.Success(
+                        new ReleaseDocuments(candidateTag, atomXml, candidateAssetsHtml));
                 }
 
-                // 2. 更新说明。拿不到只是没有说明，不影响更新本身。
-                atomXml = await ReadTextOrNullAsync(_atomUri, linkedSource.Token).ConfigureAwait(false);
+                _log?.Warn(
+                    "update.check.betaNoReleasableTag",
+                    "all candidate tags lack the expected release archive asset");
+                return ReleaseFeedResponse.Failure(UpdateCheckFailureReason.InvalidResponse);
             }
 
-            // 资产名、体积和摘要。同样允许缺失，只是失去大小和哈希校验。
+            // 稳定版：1. 最新稳定版 tag。不跟随重定向——302 的 Location 才是答案，
+            // 404 表示上游没有可用的稳定版（含"最新的是预发布"这种情况）。
+            var tagName = await ReadLatestTagAsync(linkedSource.Token).ConfigureAwait(false);
+            if (tagName is null)
+            {
+                return ReleaseFeedResponse.Failure(UpdateCheckFailureReason.InvalidResponse);
+            }
+
+            // 2. 更新说明。拿不到只是没有说明，不影响更新本身。
+            var stableAtomXml = await ReadTextOrNullAsync(_atomUri, linkedSource.Token).ConfigureAwait(false);
+
+            // 3. 资产名、体积和摘要。同样允许缺失，只是失去大小和哈希校验。
             var expandedAssetsHtml = await ReadTextOrNullAsync(
                 _expandedAssetsUriFactory(tagName),
                 linkedSource.Token).ConfigureAwait(false);
 
             return ReleaseFeedResponse.Success(
-                new ReleaseDocuments(tagName, atomXml, expandedAssetsHtml));
+                new ReleaseDocuments(tagName, stableAtomXml, expandedAssetsHtml));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

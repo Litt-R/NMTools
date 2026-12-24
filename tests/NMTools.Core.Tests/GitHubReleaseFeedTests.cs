@@ -218,7 +218,7 @@ public sealed class GitHubReleaseFeedTests
                         StringComparison.Ordinal)
                     ? TextResponse(
                         HttpStatusCode.OK,
-                        "<a href=\"/Litt-R/NMTools/releases/download/v0.7.4/x.zip\">x</a>",
+                        "<a href=\"/Litt-R/NMTools/releases/download/v0.7.4/NMTools-v0.7.4-win-x64.zip\">x</a>",
                         "text/html")
                     : StatusResponse(HttpStatusCode.InternalServerError);
             },
@@ -230,6 +230,112 @@ public sealed class GitHubReleaseFeedTests
         Assert.Equal("v0.7.4", response.Documents!.TagName);
         Assert.Contains("beta notes", response.Documents.AtomXml);
         Assert.DoesNotContain(requested, uri => uri == LatestUri);
+    }
+
+    [Fact]
+    public async Task BetaChannel_TagWithoutReleaseAsset_IsSkippedForOlderReleasableVersion()
+    {
+        // 真实场景：远端只推送了 v0.7.9 tag，但 Release 页面尚未创建/上传 zip，
+        // expanded_assets 只有自动生成的 Source code；此时应跳到有资产的 v0.7.8，
+        // 而不是提示一个下载必然 404 的 0.7.9 更新。
+        const string atomWithTagOnlyNewest = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/v0.7.9"/>
+            <updated>2026-12-23T01:45:09Z</updated>
+            <title>v0.7.9: feat(app): trace bubble activation and send probe</title>
+            <content type="html">&lt;p&gt;commit body&lt;/p&gt;</content>
+          </entry>
+          <entry>
+            <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/v0.7.8"/>
+            <updated>2026-12-21T10:01:50Z</updated>
+            <title>v0.7.8 (Early Access)</title>
+            <content type="html">&lt;ul&gt;&lt;li&gt;release notes&lt;/li&gt;&lt;/ul&gt;</content>
+          </entry>
+        </feed>
+        """;
+        var requested = new List<Uri>();
+        using var feed = CreateFeed(
+            request =>
+            {
+                requested.Add(request.RequestUri!);
+                if (request.RequestUri == AtomUri)
+                {
+                    return TextResponse(HttpStatusCode.OK, atomWithTagOnlyNewest, "application/atom+xml");
+                }
+
+                if (request.RequestUri!.AbsolutePath.EndsWith(
+                        "/releases/expanded_assets/v0.7.9",
+                        StringComparison.Ordinal))
+                {
+                    return TextResponse(
+                        HttpStatusCode.OK,
+                        """
+                        <a href="/Litt-R/NMTools/archive/refs/tags/v0.7.9.zip">Source code (zip)</a>
+                        <a href="/Litt-R/NMTools/archive/refs/tags/v0.7.9.tar.gz">Source code (tar.gz)</a>
+                        """,
+                        "text/html");
+                }
+
+                if (request.RequestUri!.AbsolutePath.EndsWith(
+                        "/releases/expanded_assets/v0.7.8",
+                        StringComparison.Ordinal))
+                {
+                    return TextResponse(
+                        HttpStatusCode.OK,
+                        "<a href=\"/Litt-R/NMTools/releases/download/v0.7.8/NMTools-v0.7.8-win-x64.zip\">NMTools</a>",
+                        "text/html");
+                }
+
+                return StatusResponse(HttpStatusCode.NotFound);
+            },
+            channel: UpdateChannel.Beta);
+        var checker = new UpdateChecker(feed, new Version(0, 7, 7));
+
+        var result = await checker.CheckAsync();
+
+        Assert.Equal(UpdateCheckStatus.UpdateAvailable, result.Status);
+        Assert.NotNull(result.Manifest);
+        Assert.Equal("v0.7.8", result.Manifest!.TagName);
+        Assert.Equal(new Version(0, 7, 8, 0), result.Manifest.Version);
+        Assert.Contains(requested, uri => uri.AbsolutePath.EndsWith(
+            "/releases/expanded_assets/v0.7.9",
+            StringComparison.Ordinal));
+        Assert.Contains(requested, uri => uri.AbsolutePath.EndsWith(
+            "/releases/expanded_assets/v0.7.8",
+            StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task BetaChannel_OnlyTagWithoutReleaseAsset_ReportsInvalidResponse()
+    {
+        const string atomWithOnlyTag = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <link rel="alternate" href="https://github.com/Litt-R/NMTools/releases/tag/v0.7.9"/>
+            <updated>2026-12-23T01:45:09Z</updated>
+            <title>v0.7.9: tag only</title>
+            <content type="html">&lt;p&gt;commit body&lt;/p&gt;</content>
+          </entry>
+        </feed>
+        """;
+
+        using var feed = CreateFeed(
+            request => request.RequestUri == AtomUri
+                ? TextResponse(HttpStatusCode.OK, atomWithOnlyTag, "application/atom+xml")
+                : TextResponse(
+                    HttpStatusCode.OK,
+                    "<a href=\"/Litt-R/NMTools/archive/refs/tags/v0.7.9.zip\">Source code (zip)</a>",
+                    "text/html"),
+            channel: UpdateChannel.Beta);
+
+        var response = await feed.GetLatestReleaseAsync();
+
+        Assert.False(response.IsSuccess);
+        Assert.Equal(UpdateCheckFailureReason.InvalidResponse, response.FailureReason);
+        Assert.Null(response.Documents);
     }
 
     [Fact]
