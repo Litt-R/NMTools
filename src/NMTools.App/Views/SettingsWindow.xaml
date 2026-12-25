@@ -5,9 +5,9 @@
         Width="760"
         MinWidth="760"
         MaxWidth="760"
-        Height="580"
-        MinHeight="580"
-        MaxHeight="580"
+        Height="540"
+        MinHeight="540"
+        MaxHeight="540"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         AutomationProperties.AutomationId="SettingsWindow"
@@ -110,17 +110,13 @@
                     </Grid.ColumnDefinitions>
 
                     <Border Grid.Column="0"
-                            Background="#F8FAFC"
+                            Background="#FFFFFF"
                             BorderBrush="#E2E8F0"
                             BorderThickness="1"
                             CornerRadius="9"
                             Padding="8,10"
                             SnapsToDevicePixels="True">
                         <StackPanel>
-                            <TextBlock Margin="8,2,0,8"
-                                       FontSize="11.5"
-                                       Foreground="#94A3B8"
-                                       Text="设置分类" />
                             <Button x:Name="HotkeysNavButton"
                                     AutomationProperties.AutomationId="SettingsNavHotkeys"
                                     Click="OnCategoryNavClick"
@@ -130,13 +126,13 @@
                             <Button x:Name="PasteNavButton"
                                     AutomationProperties.AutomationId="SettingsNavPaste"
                                     Click="OnCategoryNavClick"
-                                    Content="粘贴动作"
+                                    Content="粘贴按键"
                                     Tag="Paste"
                                     Style="{StaticResource SettingsNavButtonStyle}" />
                             <Button x:Name="StartupNavButton"
                                     AutomationProperties.AutomationId="SettingsNavStartup"
                                     Click="OnCategoryNavClick"
-                                    Content="启动与外观"
+                                    Content="启动与提示"
                                     Tag="Startup"
                                     Style="{StaticResource SettingsNavButtonStyle}" />
                             <Button x:Name="UpdateNavButton"
@@ -148,7 +144,7 @@
                             <Button x:Name="ExtensionNavButton"
                                     AutomationProperties.AutomationId="SettingsNavExtension"
                                     Click="OnCategoryNavClick"
-                                    Content="扩展功能"
+                                    Content="扩展与指引"
                                     Tag="Extension"
                                     Style="{StaticResource SettingsNavButtonStyle}" />
                         </StackPanel>
@@ -439,7 +435,7 @@
                                         CornerRadius="9"
                                         SnapsToDevicePixels="True">
                                     <StackPanel>
-                                        <TextBlock FontSize="14.5" FontWeight="SemiBold" Foreground="#0F172A" Text="启动与外观" />
+                                        <TextBlock FontSize="14.5" FontWeight="SemiBold" Foreground="#0F172A" Text="启动与提示" />
 
                                         <Grid Margin="0,12,0,0">
                                             <Grid.ColumnDefinitions>
@@ -604,27 +600,37 @@
                                                 BorderThickness="1"
                                                 CornerRadius="7">
                                             <StackPanel>
-                                                <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="#334155" Text="配置指引" />
+                                                <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="#334155" Text="公司 Wiki 配置指引" />
                                                 <TextBlock Margin="0,4,0,0"
                                                            FontSize="12"
                                                            Foreground="#475569"
                                                            LineHeight="18"
                                                            TextWrapping="Wrap"
-                                                           Text="1. 公司 Wiki：打开 NMTools 产品介绍页，查看 b2img 相关内容，或进入子页「AI plugins b2img：claude、opencode下base64文本自动转图片插件」按步骤配置。" />
-                                                <TextBlock Margin="0,4,0,0"
-                                                           FontSize="12"
-                                                           Foreground="#475569"
-                                                           LineHeight="18"
-                                                           TextWrapping="Wrap"
-                                                           Text="2. NAS：如果无法访问 Wiki，可查看 NAS 上发布的 b2img 插件配置提示词文档，按其中的指引为 Claude Code 或 OpenCode 配置插件。" />
-                                                <TextBlock Margin="0,6,0,0"
-                                                           FontSize="11.5"
-                                                           Foreground="#64748B"
-                                                           LineHeight="17"
-                                                           TextWrapping="Wrap"
-                                                           Text="该功能无需在设置中修改配置；远程端完成一次插件配置后即可直接粘贴图片使用。" />
+                                                           Text="打开 NMTools 产品介绍页查看 b2img 相关内容，或进入子页「AI plugins b2img：claude、opencode下base64文本自动转图片插件」，按页面步骤为 Claude Code 或 OpenCode 配置插件。" />
                                             </StackPanel>
                                         </Border>
+                                        <Border Margin="0,8,0,0"
+                                                Padding="12,10"
+                                                Background="#F8FAFC"
+                                                BorderBrush="#E2E8F0"
+                                                BorderThickness="1"
+                                                CornerRadius="7">
+                                            <StackPanel>
+                                                <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="#334155" Text="NAS 提示词文档" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                           FontSize="12"
+                                                           Foreground="#475569"
+                                                           LineHeight="18"
+                                                           TextWrapping="Wrap"
+                                                           Text="如果无法访问公司 Wiki，可查看 NAS 上发布的 b2img 插件配置提示词文档，按其中的指引完成 Claude Code 或 OpenCode 插件配置。" />
+                                            </StackPanel>
+                                        </Border>
+                                        <TextBlock Margin="0,10,0,0"
+                                                   FontSize="11.5"
+                                                   Foreground="#64748B"
+                                                   LineHeight="17"
+                                                   TextWrapping="Wrap"
+                                                   Text="该功能无需在设置中修改配置；远程端完成一次插件配置后即可读取粘贴的图片。" />
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
