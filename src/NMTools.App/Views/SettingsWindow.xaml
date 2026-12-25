@@ -5,9 +5,9 @@
         Width="760"
         MinWidth="760"
         MaxWidth="760"
-        Height="540"
-        MinHeight="540"
-        MaxHeight="540"
+        Height="520"
+        MinHeight="520"
+        MaxHeight="520"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         AutomationProperties.AutomationId="SettingsWindow"
@@ -173,7 +173,7 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                                 <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Text="唤起气泡全局快捷键" />
-                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" AutomationProperties.AutomationId="GlobalHotkeyHelpText" TextWrapping="Wrap" Text="在 NoMachine 远程窗口内按下该组合键打开输入气泡" />
+                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" AutomationProperties.AutomationId="GlobalHotkeyHelpText" TextWrapping="Wrap" Text="在 NoMachine 窗口中唤起输入气泡" />
                                             </StackPanel>
                                             <Button x:Name="GlobalHotkeyButton"
                                                     AutomationProperties.AutomationId="GlobalHotkeyButton"
@@ -195,7 +195,7 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                                 <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Text="重试粘贴全局快捷键" />
-                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" AutomationProperties.AutomationId="RetryHotkeyHelpText" TextWrapping="Wrap" Text="因 NoMachine 同步延迟未粘上时，直接补发上次粘贴动作" />
+                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" AutomationProperties.AutomationId="RetryHotkeyHelpText" TextWrapping="Wrap" Text="同步延迟未粘上时，补发上次粘贴" />
                                             </StackPanel>
                                             <Button x:Name="RetryHotkeyButton"
                                                     AutomationProperties.AutomationId="RetryHotkeyButton"
@@ -338,7 +338,6 @@
                                                         </Grid>
                                                     </Popup>
                                                 </StackPanel>
-                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="按下回车后等待剪贴板同步的时间" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                                 <Border Background="#FFFFFF"
@@ -375,7 +374,7 @@
                             </StackPanel>
 
                             <StackPanel x:Name="PastePanel" Visibility="Collapsed">
-                                <Border Padding="18,16"
+                                <Border Padding="16,14"
                                         Background="#FFFFFF"
                                         BorderBrush="#E2E8F0"
                                         BorderThickness="1"
@@ -383,7 +382,7 @@
                                         SnapsToDevicePixels="True">
                                     <StackPanel>
                                         <TextBlock FontSize="14.5" FontWeight="SemiBold" Foreground="#0F172A" Text="气泡按键对应的远程粘贴动作" />
-                                        <TextBlock Margin="0,4,0,12" FontSize="12.5" Foreground="#64748B" TextWrapping="Wrap" Text="点击快捷键按钮，再按下新的组合键即可修改；右侧选择对应的粘贴方式。" />
+                                        <TextBlock Margin="0,4,0,12" FontSize="12.5" Foreground="#64748B" TextWrapping="Wrap" Text="点击左侧按键重新录入，右侧选择粘贴方式。" />
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="190" />
@@ -402,23 +401,23 @@
                                             <Button x:Name="EnterShortcutButton" AutomationProperties.AutomationId="EnterShortcutButton" Click="OnShortcutButtonClick" Tag="Enter" HorizontalAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
                                             <ComboBox x:Name="EnterPasteMethodComboBox" AutomationProperties.AutomationId="EnterPasteMethodComboBox" Grid.Column="1" Height="32" DisplayMemberPath="DisplayName" SelectedValuePath="Method" Style="{StaticResource ModernComboBoxStyle}" />
 
-                                            <Button x:Name="ControlShiftVShortcutButton" AutomationProperties.AutomationId="ControlShiftVShortcutButton" Grid.Row="1" Margin="0,10,0,0" Click="OnShortcutButtonClick" Tag="ControlShiftV" HorizontalAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
-                                            <ComboBox x:Name="ControlShiftVPasteMethodComboBox" AutomationProperties.AutomationId="ControlShiftVPasteMethodComboBox" Grid.Row="1" Grid.Column="1" Margin="0,10,0,0" Height="32" DisplayMemberPath="DisplayName" SelectedValuePath="Method" Style="{StaticResource ModernComboBoxStyle}" />
+                                            <Button x:Name="ControlShiftVShortcutButton" AutomationProperties.AutomationId="ControlShiftVShortcutButton" Grid.Row="1" Margin="0,8,0,0" Click="OnShortcutButtonClick" Tag="ControlShiftV" HorizontalAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
+                                            <ComboBox x:Name="ControlShiftVPasteMethodComboBox" AutomationProperties.AutomationId="ControlShiftVPasteMethodComboBox" Grid.Row="1" Grid.Column="1" Margin="0,8,0,0" Height="32" DisplayMemberPath="DisplayName" SelectedValuePath="Method" Style="{StaticResource ModernComboBoxStyle}" />
 
-                                            <Button x:Name="OpenCodeShortcutButton" AutomationProperties.AutomationId="OpenCodeShortcutButton" Grid.Row="2" Margin="0,10,0,0" Click="OnShortcutButtonClick" Tag="OpenCode" HorizontalAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
-                                            <ComboBox x:Name="OpenCodePasteMethodComboBox" AutomationProperties.AutomationId="OpenCodePasteMethodComboBox" Grid.Row="2" Grid.Column="1" Margin="0,10,0,0" Height="32" DisplayMemberPath="DisplayName" SelectedValuePath="Method" Style="{StaticResource ModernComboBoxStyle}" />
+                                            <Button x:Name="OpenCodeShortcutButton" AutomationProperties.AutomationId="OpenCodeShortcutButton" Grid.Row="2" Margin="0,8,0,0" Click="OnShortcutButtonClick" Tag="OpenCode" HorizontalAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
+                                            <ComboBox x:Name="OpenCodePasteMethodComboBox" AutomationProperties.AutomationId="OpenCodePasteMethodComboBox" Grid.Row="2" Grid.Column="1" Margin="0,8,0,0" Height="32" DisplayMemberPath="DisplayName" SelectedValuePath="Method" Style="{StaticResource ModernComboBoxStyle}" />
 
-                                            <Button x:Name="EmacsShortcutButton" AutomationProperties.AutomationId="EmacsShortcutButton" Grid.Row="3" Margin="0,10,0,0" Click="OnShortcutButtonClick" Tag="Emacs" HorizontalAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
-                                            <ComboBox x:Name="EmacsPasteMethodComboBox" AutomationProperties.AutomationId="EmacsPasteMethodComboBox" Grid.Row="3" Grid.Column="1" Margin="0,10,0,0" Height="32" DisplayMemberPath="DisplayName" SelectedValuePath="Method" Style="{StaticResource ModernComboBoxStyle}" />
+                                            <Button x:Name="EmacsShortcutButton" AutomationProperties.AutomationId="EmacsShortcutButton" Grid.Row="3" Margin="0,8,0,0" Click="OnShortcutButtonClick" Tag="Emacs" HorizontalAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
+                                            <ComboBox x:Name="EmacsPasteMethodComboBox" AutomationProperties.AutomationId="EmacsPasteMethodComboBox" Grid.Row="3" Grid.Column="1" Margin="0,8,0,0" Height="32" DisplayMemberPath="DisplayName" SelectedValuePath="Method" Style="{StaticResource ModernComboBoxStyle}" />
 
-                                            <Button x:Name="GvimShortcutButton" AutomationProperties.AutomationId="GvimShortcutButton" Grid.Row="4" Margin="0,10,0,0" Click="OnShortcutButtonClick" Tag="Gvim" HorizontalAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
-                                            <ComboBox x:Name="GvimPasteMethodComboBox" AutomationProperties.AutomationId="GvimPasteMethodComboBox" Grid.Row="4" Grid.Column="1" Margin="0,10,0,0" Height="32" DisplayMemberPath="DisplayName" SelectedValuePath="Method" Style="{StaticResource ModernComboBoxStyle}" />
+                                            <Button x:Name="GvimShortcutButton" AutomationProperties.AutomationId="GvimShortcutButton" Grid.Row="4" Margin="0,8,0,0" Click="OnShortcutButtonClick" Tag="Gvim" HorizontalAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
+                                            <ComboBox x:Name="GvimPasteMethodComboBox" AutomationProperties.AutomationId="GvimPasteMethodComboBox" Grid.Row="4" Grid.Column="1" Margin="0,8,0,0" Height="32" DisplayMemberPath="DisplayName" SelectedValuePath="Method" Style="{StaticResource ModernComboBoxStyle}" />
 
-                                            <Button x:Name="GenericTerminalShortcutButton" AutomationProperties.AutomationId="GenericTerminalShortcutButton" Grid.Row="5" Margin="0,10,0,0" Click="OnShortcutButtonClick" Tag="GenericTerminal" HorizontalAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
-                                            <ComboBox x:Name="GenericTerminalPasteMethodComboBox" AutomationProperties.AutomationId="GenericTerminalPasteMethodComboBox" Grid.Row="5" Grid.Column="1" Margin="0,10,0,0" Height="32" DisplayMemberPath="DisplayName" SelectedValuePath="Method" Style="{StaticResource ModernComboBoxStyle}" />
+                                            <Button x:Name="GenericTerminalShortcutButton" AutomationProperties.AutomationId="GenericTerminalShortcutButton" Grid.Row="5" Margin="0,8,0,0" Click="OnShortcutButtonClick" Tag="GenericTerminal" HorizontalAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
+                                            <ComboBox x:Name="GenericTerminalPasteMethodComboBox" AutomationProperties.AutomationId="GenericTerminalPasteMethodComboBox" Grid.Row="5" Grid.Column="1" Margin="0,8,0,0" Height="32" DisplayMemberPath="DisplayName" SelectedValuePath="Method" Style="{StaticResource ModernComboBoxStyle}" />
 
-                                            <Button x:Name="CustomShortcutButton" AutomationProperties.AutomationId="CustomShortcutButton" Grid.Row="6" Margin="0,10,0,0" Click="OnShortcutButtonClick" Tag="Custom" HorizontalAlignment="Left" ToolTip="自定义：两侧都设置后才生效。录入时按 Delete 清除，按 Esc 取消" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
-                                            <Grid Grid.Row="6" Grid.Column="1" Margin="0,10,0,0">
+                                            <Button x:Name="CustomShortcutButton" AutomationProperties.AutomationId="CustomShortcutButton" Grid.Row="6" Margin="0,8,0,0" Click="OnShortcutButtonClick" Tag="Custom" HorizontalAlignment="Left" ToolTip="自定义：两侧都设置后才生效。录入时按 Delete 清除，按 Esc 取消" Style="{StaticResource ModernSecondaryButtonStyle}" Height="30" Padding="8,0" />
+                                            <Grid Grid.Row="6" Grid.Column="1" Margin="0,8,0,0">
                                                 <Button x:Name="CustomInputButton" AutomationProperties.AutomationId="CustomInputButton" Click="OnShortcutButtonClick" Tag="CustomInput" ToolTip="可录入键盘组合键，或按住 Ctrl / Alt / Shift 再点鼠标中键或右键" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Style="{StaticResource ModernSecondaryButtonStyle}" BorderBrush="#CBD5E1" FontWeight="Normal" Height="32" Padding="12,0" />
                                                 <Button x:Name="CustomClearButton" AutomationProperties.AutomationId="CustomClearButton" Click="OnClearCustomClick" HorizontalAlignment="Right" Margin="0,0,4,0" ToolTip="清空自定义行的左右两侧" Style="{StaticResource WindowCloseButtonStyle}" />
                                             </Grid>
@@ -444,7 +443,7 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
                                                 <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Text="开机自启动" />
-                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="登录 Windows 后静默启动并驻留托盘，不显示窗口" />
+                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="登录后静默启动并驻留托盘" />
                                             </StackPanel>
                                             <CheckBox x:Name="AutoStartCheckBox"
                                                       AutomationProperties.AutomationId="AutoStartCheckBox"
@@ -461,7 +460,7 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
                                                 <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Text="动画与粘贴提示" />
-                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="气泡淡入动画，以及“正在同步剪贴板并粘贴…”小胶囊" />
+                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="气泡淡入动画与“正在同步…”提示" />
                                             </StackPanel>
                                             <CheckBox x:Name="VisualEffectsCheckBox"
                                                       AutomationProperties.AutomationId="VisualEffectsCheckBox"
@@ -502,21 +501,16 @@
                                                            Text="当前版本" />
                                             </Border>
                                         </DockPanel>
-                                        <TextBlock Margin="0,0,0,12"
-                                                   FontSize="12"
-                                                   Foreground="#64748B"
-                                                   TextWrapping="Wrap"
-                                                   Text="选择稳定版，或优先体验尚未广泛验证的新功能。" />
-
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                                                <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Text="更新通道" />
-                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="决定检查更新时接受哪些版本" />
-                                            </StackPanel>
+                                            <TextBlock VerticalAlignment="Center"
+                                                       FontSize="13.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="#0F172A"
+                                                       Text="更新通道" />
                                             <ComboBox x:Name="UpdateChannelComboBox"
                                                       AutomationProperties.AutomationId="UpdateChannelComboBox"
                                                       Grid.Column="1"
@@ -563,7 +557,7 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
                                                 <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A" Text="启动时自动检查更新" />
-                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="每次启动在后台检查一次，不轮询" />
+                                                <TextBlock Margin="0,2,0,0" FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Text="每次启动后台检查一次" />
                                             </StackPanel>
                                             <CheckBox x:Name="CheckUpdatesOnStartupCheckBox"
                                                       AutomationProperties.AutomationId="CheckUpdatesOnStartupCheckBox"
@@ -625,7 +619,7 @@
                                                            Text="如果无法访问公司 Wiki，可查看 NAS 上发布的 b2img 插件配置提示词文档，按其中的指引完成 Claude Code 或 OpenCode 插件配置。" />
                                             </StackPanel>
                                         </Border>
-                                        <TextBlock Margin="0,10,0,0"
+                                        <TextBlock Margin="0,8,0,0"
                                                    FontSize="11.5"
                                                    Foreground="#64748B"
                                                    LineHeight="17"

@@ -715,12 +715,12 @@ public partial class SettingsWindow : Window
     {
         if (selected == UpdateChannel.Beta)
         {
-            return "抢先体验版会先收到尚未经过大量用户验证的版本，可能包含未完全稳定的改动。";
+            return "抢先体验版可能包含未完全验证的新功能。";
         }
 
         return UpdateChannelReader.Read() == UpdateChannel.Beta
-            ? "当前安装的是抢先体验版。切回稳定版不会自动降级，要等下一个更高的正式版发布后才会更新。"
-            : "只接收正式发布，更新频率较低。";
+            ? "切到稳定版不会降级，需要等待更高稳定版发布。"
+            : "只接收正式版更新。";
     }
 
     /// <summary>
