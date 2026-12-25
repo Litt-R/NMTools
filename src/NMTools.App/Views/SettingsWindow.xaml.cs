@@ -330,6 +330,7 @@ public partial class SettingsWindow : Window
             || FindVisualParent<System.Windows.Controls.Primitives.Selector>(source) is not null
             || FindVisualParent<System.Windows.Controls.ComboBoxItem>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.TextBoxBase>(source) is not null
+            || FindVisualParent<System.Windows.Controls.Primitives.ScrollBar>(source) is not null
             || FindVisualParent<System.Windows.Controls.Primitives.Popup>(source) is not null)
         {
             return;

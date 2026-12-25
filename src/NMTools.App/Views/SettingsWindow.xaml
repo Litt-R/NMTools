@@ -75,7 +75,8 @@
                 BorderBrush="#CBD5E1"
                 BorderThickness="1"
                 CornerRadius="12"
-                SnapsToDevicePixels="True">
+                SnapsToDevicePixels="True"
+                PreviewMouseLeftButtonDown="OnOuterFramePreviewMouseLeftButtonDown">
             <Grid Margin="24,20">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -85,8 +86,7 @@
 
                 <Border x:Name="DragArea"
                         Grid.Row="0"
-                        Background="Transparent"
-                        PreviewMouseLeftButtonDown="OnOuterFramePreviewMouseLeftButtonDown">
+                        Background="Transparent">
                     <Grid>
                         <TextBlock Margin="0,0,40,0"
                                    FontSize="17"
