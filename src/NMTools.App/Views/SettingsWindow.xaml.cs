@@ -89,7 +89,7 @@ public partial class SettingsWindow : Window
 
     private void SelectCategory(string category, bool logChange)
     {
-        if (category is not ("Hotkeys" or "Paste" or "Startup" or "Update"))
+        if (category is not ("Hotkeys" or "Paste" or "Startup" or "Update" or "Extension"))
         {
             category = "Hotkeys";
         }
@@ -105,11 +105,13 @@ public partial class SettingsWindow : Window
         PastePanel.Visibility = category == "Paste" ? Visibility.Visible : Visibility.Collapsed;
         StartupPanel.Visibility = category == "Startup" ? Visibility.Visible : Visibility.Collapsed;
         UpdatePanel.Visibility = category == "Update" ? Visibility.Visible : Visibility.Collapsed;
+        ExtensionPanel.Visibility = category == "Extension" ? Visibility.Visible : Visibility.Collapsed;
 
         SetNavButtonState(HotkeysNavButton, category == "Hotkeys");
         SetNavButtonState(PasteNavButton, category == "Paste");
         SetNavButtonState(StartupNavButton, category == "Startup");
         SetNavButtonState(UpdateNavButton, category == "Update");
+        SetNavButtonState(ExtensionNavButton, category == "Extension");
 
         if (logChange && IsLoaded)
         {

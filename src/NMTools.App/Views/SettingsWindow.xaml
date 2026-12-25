@@ -145,6 +145,12 @@
                                     Content="更新"
                                     Tag="Update"
                                     Style="{StaticResource SettingsNavButtonStyle}" />
+                            <Button x:Name="ExtensionNavButton"
+                                    AutomationProperties.AutomationId="SettingsNavExtension"
+                                    Click="OnCategoryNavClick"
+                                    Content="扩展功能"
+                                    Tag="Extension"
+                                    Style="{StaticResource SettingsNavButtonStyle}" />
                         </StackPanel>
                     </Border>
 
@@ -570,6 +576,55 @@
                                                       ToolTip="每次启动在后台检查一次"
                                                       Style="{StaticResource ModernToggleSwitchStyle}" />
                                         </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel x:Name="ExtensionPanel" Visibility="Collapsed">
+                                <Border Padding="18,16"
+                                        Background="#FFFFFF"
+                                        BorderBrush="#E2E8F0"
+                                        BorderThickness="1"
+                                        CornerRadius="9"
+                                        SnapsToDevicePixels="True">
+                                    <StackPanel>
+                                        <TextBlock FontSize="14.5" FontWeight="SemiBold" Foreground="#0F172A" Text="图片粘贴与 b2img 扩展" />
+                                        <TextBlock x:Name="ExtensionImagePasteGuidance"
+                                                   AutomationProperties.AutomationId="ExtensionImagePasteGuidance"
+                                                   Margin="0,6,0,0"
+                                                   FontSize="12"
+                                                   Foreground="#64748B"
+                                                   LineHeight="18"
+                                                   TextWrapping="Wrap"
+                                                   Text="在输入气泡中按 Ctrl+V 粘贴图片时，NMTools 会将其转为 Data URI 随文本发送；若要让远程 Claude Code 或 OpenCode 直接显示图片，需要在远程环境配置 b2img 插件。" />
+                                        <Border Margin="0,12,0,0"
+                                                Padding="12,10"
+                                                Background="#F8FAFC"
+                                                BorderBrush="#E2E8F0"
+                                                BorderThickness="1"
+                                                CornerRadius="7">
+                                            <StackPanel>
+                                                <TextBlock FontSize="12.5" FontWeight="SemiBold" Foreground="#334155" Text="配置指引" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                           FontSize="12"
+                                                           Foreground="#475569"
+                                                           LineHeight="18"
+                                                           TextWrapping="Wrap"
+                                                           Text="1. 公司 Wiki：打开 NMTools 产品介绍页，查看 b2img 相关内容，或进入子页「AI plugins b2img：claude、opencode下base64文本自动转图片插件」按步骤配置。" />
+                                                <TextBlock Margin="0,4,0,0"
+                                                           FontSize="12"
+                                                           Foreground="#475569"
+                                                           LineHeight="18"
+                                                           TextWrapping="Wrap"
+                                                           Text="2. NAS：如果无法访问 Wiki，可查看 NAS 上发布的 b2img 插件配置提示词文档，按其中的指引为 Claude Code 或 OpenCode 配置插件。" />
+                                                <TextBlock Margin="0,6,0,0"
+                                                           FontSize="11.5"
+                                                           Foreground="#64748B"
+                                                           LineHeight="17"
+                                                           TextWrapping="Wrap"
+                                                           Text="该功能无需在设置中修改配置；远程端完成一次插件配置后即可直接粘贴图片使用。" />
+                                            </StackPanel>
+                                        </Border>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>

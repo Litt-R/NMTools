@@ -454,6 +454,7 @@ internal sealed class SettingsSession : IDisposable
         ["CheckUpdateButton"] = "SettingsNavUpdate",
         ["CheckUpdatesOnStartupCheckBox"] = "SettingsNavUpdate",
         ["CurrentVersionText"] = "SettingsNavUpdate",
+        ["ExtensionImagePasteGuidance"] = "SettingsNavExtension",
     };
 
     private readonly Application _application;
@@ -490,7 +491,8 @@ internal sealed class SettingsSession : IDisposable
     public void ShowCategory(string navAutomationId)
     {
         if (navAutomationId is not (
-                "SettingsNavHotkeys" or "SettingsNavPaste" or "SettingsNavStartup" or "SettingsNavUpdate"))
+                "SettingsNavHotkeys" or "SettingsNavPaste" or "SettingsNavStartup" or "SettingsNavUpdate"
+                or "SettingsNavExtension"))
         {
             throw new ArgumentException($"Unknown settings category nav id '{navAutomationId}'.", nameof(navAutomationId));
         }
@@ -517,7 +519,8 @@ internal sealed class SettingsSession : IDisposable
     public void Invoke(string automationId)
     {
         Find(automationId).AsButton().Invoke();
-        if (automationId is "SettingsNavHotkeys" or "SettingsNavPaste" or "SettingsNavStartup" or "SettingsNavUpdate")
+        if (automationId is "SettingsNavHotkeys" or "SettingsNavPaste" or "SettingsNavStartup" or "SettingsNavUpdate"
+            or "SettingsNavExtension")
         {
             _activeCategoryNavId = automationId;
         }

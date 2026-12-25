@@ -840,6 +840,20 @@ public sealed class SettingsWindowUiTests
     }
 
     [RequiresNmToolsAppFact]
+    public void ExtensionCategory_ShowsImagePasteGuidance()
+    {
+        using var env = new IsolatedAppEnvironment();
+        using var session = env.LaunchSettings();
+
+        session.ShowCategory("SettingsNavExtension");
+        var guidance = session.Find("ExtensionImagePasteGuidance");
+
+        Assert.Contains("b2img", guidance.Name);
+        Assert.Contains("Claude", guidance.Name);
+        Assert.Contains("OpenCode", guidance.Name);
+    }
+
+    [RequiresNmToolsAppFact]
     public void SettingsWindow_OpenAndSaveThreeTimes_PersistsLastValue()
     {
         using var env = new IsolatedAppEnvironment();
