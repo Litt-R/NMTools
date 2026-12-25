@@ -596,7 +596,7 @@
                                                    Foreground="#64748B"
                                                    LineHeight="18"
                                                    TextWrapping="Wrap"
-                                                   Text="在输入气泡中按 Ctrl+V 粘贴图片时，NMTools 会将其转为 Data URI 随文本发送；若要让远程 Claude Code 或 OpenCode 直接显示图片，需要在远程环境配置 b2img 插件。" />
+                                                   Text="在输入气泡中按 Ctrl+V 粘贴图片时，NMTools 会将其转为 Data URI 随文本发送；若要让远程 Claude Code 或 OpenCode 读取图片内容，需要在远程环境配置 b2img 插件。" />
                                         <Border Margin="0,12,0,0"
                                                 Padding="12,10"
                                                 Background="#F8FAFC"
